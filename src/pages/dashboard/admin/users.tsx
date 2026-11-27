@@ -7,6 +7,7 @@ import { usersAdminColumn } from '@/components/dashboard-main/columns';
 
 // import { usersAdminMockData } from '@/components/dashboard-main/chats';
 import { useState } from 'react';
+import { UtilityToolsSection } from '@/components/dashboard-main/utility/UtilityToolsSection';
 
 const GET_ALL_USERS_ADMIN = gql`
   query GetAllRegisteredUsers {
@@ -59,6 +60,7 @@ export default function UsersPage() {
     <div className='flex flex-1 flex-col'>
       <div className='@container/main flex flex-1 flex-col gap-2'>
         <div className='flex flex-col gap-4 py-4 md:gap-6 md:py-6'>
+          <UtilityToolsSection className='px-8' />
           <div className='py-4 lg:py-6 px-8'>
             <div className='flex justify-between text-lg font-semibold mb-2'>
               <p>Registered Users</p>

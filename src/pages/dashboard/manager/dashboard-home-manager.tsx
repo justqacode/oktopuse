@@ -6,6 +6,7 @@ import Properties from '@/components/dashboard-main/properties';
 import MaintenanceRequestsManager from '@/components/dashboard-main/maintenance-requests-manager';
 import { useState } from 'react';
 import LeaseDocManager from '@/components/dashboard-main/lease-doc-manager';
+import { UtilityToolsSection } from '@/components/dashboard-main/utility/UtilityToolsSection';
 
 const tabs = [
   { value: 'properties', label: 'Properties' },
@@ -27,6 +28,7 @@ export default function DashboardHomeManager() {
             <DashCard cardDescription='Occupied Units' cardMainContent='0' />
             <DashCard cardDescription='Total monthly rent collected' cardMainContent='$0' />
           </div>
+          <UtilityToolsSection />
           <div className='py-4 lg:py-6 px-8'>
             <TabsLayout
               tabs={tabs}

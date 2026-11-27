@@ -9,6 +9,7 @@ import Properties from '@/components/dashboard-main/properties';
 import { useQuery } from '@apollo/client/react';
 import { gql } from '@apollo/client';
 import { formatCurrency } from '@/utils/format-currency';
+import { UtilityToolsSection } from '@/components/dashboard-main/utility/UtilityToolsSection';
 
 const GET_LANDLORD_RENT_PAYMENT_HISTORY = gql`
   query GetPaymentHistoryByLandLord {
@@ -56,6 +57,7 @@ export default function DashboardHomeLandlord() {
             <DashCard cardDescription='Occupied Units' cardMainContent='1' />
             <DashCard cardDescription='Total Rent Remitted' cardMainContent={formatCurrency(totalAmountReceived)} />
           </div>
+          <UtilityToolsSection />
           <div className='py-4 lg:py-6 px-8'>
             <TabsLayout
               tabs={tabs}
