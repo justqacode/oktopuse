@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { useAuthStore } from '@/auth/authStore';
 import AddPropertyModal from './dashboard-main/modals/add-property-modal';
 import CreateNoteModal from './dashboard-main/modals/create-note-modal';
+import CreateExpenseModal from './dashboard-main/modals/create-expense-modal';
 import { AchPayment } from './ach-payment';
 import { useQuery } from '@apollo/client/react';
 import { gql } from '@apollo/client';
@@ -39,6 +40,7 @@ export function SiteHeader() {
   const [open, setOpen] = useState(false);
   const [openAddProperty, setOpenAddProperty] = useState(false);
   const [openCreateNote, setOpenCreateNote] = useState(false);
+  const [openCreateExpense, setOpenCreateExpense] = useState(false);
 
   const landlord = user?.role.includes('landlord');
   const tenant = user?.role.includes('tenant');
@@ -117,6 +119,14 @@ export function SiteHeader() {
                 variant='outline'
                 size='sm'
                 className='hidden sm:flex'
+                onClick={() => setOpenCreateExpense(true)}
+              >
+                + Log Expense
+              </Button>
+              <Button
+                variant='outline'
+                size='sm'
+                className='hidden sm:flex'
                 onClick={() => setOpenCreateNote(true)}
               >
                 Send Notice
@@ -136,6 +146,7 @@ export function SiteHeader() {
         <PaymentModal open={open} onOpenChange={setOpen} />
         <AddPropertyModal open={openAddProperty} onOpenChange={setOpenAddProperty} />
         <CreateNoteModal open={openCreateNote} onOpenChange={setOpenCreateNote} />
+        <CreateExpenseModal open={openCreateExpense} onOpenChange={setOpenCreateExpense} />
 
         <AchPayment open={showPaymentModal} onOpenChange={setShowPaymentModal} />
       </header>

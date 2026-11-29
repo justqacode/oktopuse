@@ -6,10 +6,12 @@ import Properties from '@/components/dashboard-main/properties';
 import MaintenanceRequestsManager from '@/components/dashboard-main/maintenance-requests-manager';
 import { useState } from 'react';
 import LeaseDocManager from '@/components/dashboard-main/lease-doc-manager';
+import ExpensesHistory from '@/components/dashboard-main/expenses';
 import { UtilityToolsSection } from '@/components/dashboard-main/utility/UtilityToolsSection';
 
 const tabs = [
   { value: 'properties', label: 'Properties' },
+  { value: 'expenses', label: 'Expenses' },
   { value: 'maintenance-requests', label: 'Maintenance Request' },
   { value: 'lease-documents', label: 'Documents' },
   // { value: 'messages', label: 'Messages', badge: 2 },
@@ -36,7 +38,9 @@ export default function DashboardHomeManager() {
               onValueChange={setActiveTab}
               // header={activeTab === 'properties' ? <ExpensesHistory.HeaderButton /> : null}
               header={
-                activeTab === 'maintenance-requests' ? (
+                activeTab === 'expenses' ? (
+                  <ExpensesHistory.HeaderButton />
+                ) : activeTab === 'maintenance-requests' ? (
                   <MaintenanceRequests.HeaderButton />
                 ) : activeTab === 'lease-documents' ? (
                   <LeaseDocManager.HeaderButton />
@@ -45,6 +49,10 @@ export default function DashboardHomeManager() {
             >
               <TabsContent value='properties'>
                 <Properties />
+              </TabsContent>
+
+              <TabsContent value='expenses'>
+                <ExpensesHistory />
               </TabsContent>
 
               <TabsContent value='maintenance-requests'>

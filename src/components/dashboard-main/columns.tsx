@@ -19,7 +19,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
-import { Check, Eye, LogIn, MoreHorizontal } from 'lucide-react';
+import { Check, Eye, FileText, Image as ImageIcon, LogIn, MoreHorizontal } from 'lucide-react';
 import { getStatusIcon } from './maintenance-requests-manager';
 import formatDate from '@/utils/format-date';
 
@@ -571,40 +571,72 @@ export const leaseDocColumn = (onDownload: (docId: string) => void): ColumnDef<a
   },
 ];
 
-export const expensesColumn: ColumnDef<Expenses>[] = [
+export const expensesColumn = (
+  onViewReceipt?: (expense: Expenses) => void,
+): ColumnDef<Expenses>[] => [
   {
     accessorKey: 'date',
     header: 'Date',
     cell: ({ row }) => (
-      <Button variant='link' className='text-muted-foreground w-fit px-0 text-left'>
+      <span className='text-sm text-foreground font-medium whitespace-nowrap'>
         {row.original.date}
-      </Button>
+      </span>
+    ),
+  },
+  {
+    accessorKey: 'propertyName',
+    header: 'Property',
+    cell: ({ row }) => (
+      <div className='grid text-left text-sm leading-tight max-w-[220px]'>
+        <span className='truncate font-medium text-foreground'>
+          {row.original.propertyName || '—'}
+        </span>
+        {row.original.propertyAddress && (
+          <span className='truncate text-xs text-muted-foreground'>
+            {row.original.propertyAddress}
+          </span>
+        )}
+      </div>
     ),
   },
   {
     accessorKey: 'category',
     header: 'Category',
     cell: ({ row }) => (
-      <Badge variant='outline' className='text-muted-foreground w-fit px-1.5 text-left'>
+      <Badge variant='outline' className='text-muted-foreground w-fit px-2 text-left'>
         {row.original.category}
       </Badge>
+    ),
+  },
+  {
+    accessorKey: 'description',
+    header: 'Details',
+    cell: ({ row }) => (
+      <div className='grid text-left text-sm leading-tight max-w-[240px]'>
+        {row.original.vendor && (
+          <span className='truncate font-medium text-foreground'>{row.original.vendor}</span>
+        )}
+        <span className='truncate text-xs text-muted-foreground'>
+          {row.original.description || (row.original.vendor ? '' : '—')}
+        </span>
+      </div>
     ),
   },
   {
     accessorKey: 'amount',
     header: 'Amount',
     cell: ({ row }) => (
-      <Button variant='ghost' className='text-muted-foreground w-fit px-0 text-left'>
+      <span className='text-sm font-semibold tabular-nums text-foreground'>
         {row.original.amount}
-      </Button>
+      </span>
     ),
   },
   {
     accessorKey: 'status',
     header: 'Status',
     cell: ({ row }) => (
-      <Badge variant='outline' className='text-muted-foreground px-1.5'>
-        {row.original.status === 'paid' ? (
+      <Badge variant='outline' className='text-muted-foreground px-1.5 gap-1'>
+        {row.original.status === 'paid' || row.original.status === 'reimbursed' ? (
           <IconCircleCheckFilled className='fill-green-500 dark:fill-green-400' />
         ) : (
           <IconLoader />
@@ -612,6 +644,32 @@ export const expensesColumn: ColumnDef<Expenses>[] = [
         {capitalizeFirstLetter(row.original.status)}
       </Badge>
     ),
+  },
+  {
+    accessorKey: 'receiptUrl',
+    header: 'Receipt',
+    cell: ({ row }) => {
+      const url = row.original.receiptUrl;
+      if (!url) {
+        return <span className='text-xs text-muted-foreground'>No receipt</span>;
+      }
+      const isPdf =
+        row.original.receiptMimeType === 'application/pdf' ||
+        url.toLowerCase().includes('.pdf');
+
+      return (
+        <Button
+          type='button'
+          variant='outline'
+          size='sm'
+          onClick={() => onViewReceipt?.(row.original)}
+          className='h-7 gap-1.5 px-2.5 text-xs'
+        >
+          {isPdf ? <FileText className='h-3.5 w-3.5' /> : <ImageIcon className='h-3.5 w-3.5' />}
+          View Receipt
+        </Button>
+      );
+    },
   },
 ];
 

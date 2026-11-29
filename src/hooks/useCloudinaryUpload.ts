@@ -26,9 +26,10 @@ export function useCloudinaryUpload(): UseCloudinaryUploadReturn {
         formData.append('upload_preset', import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET!);
         // formData.append('folder', 'Oktopuse');
 
+        const resourceType = file.type === 'application/pdf' ? 'auto' : 'image';
         const response = await fetch(
           `https://api.cloudinary.com/v1_1/${import.meta.env.VITE_CLOUDINARY_CLOUD_NAME
-          }/image/upload`,
+          }/${resourceType}/upload`,
           {
             method: 'POST',
             body: formData,

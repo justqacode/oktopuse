@@ -1,9 +1,18 @@
 export type Expenses = {
-  id: number;
+  id: string;
+  propertyID?: string;
+  propertyName?: string;
+  propertyAddress?: string;
   date: string;
   category: string;
+  vendor?: string;
+  description?: string;
   amount: string;
-  status: 'paid' | 'pending' | 'overdue';
+  rawAmount?: number;
+  status: 'paid' | 'pending' | 'reimbursed' | 'overdue';
+  receiptUrl?: string | null;
+  receiptName?: string | null;
+  receiptMimeType?: string | null;
 };
 
 export type Properties = {
