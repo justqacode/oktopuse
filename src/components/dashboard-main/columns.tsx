@@ -19,7 +19,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
-import { Check, Eye, MoreHorizontal } from 'lucide-react';
+import { Check, Eye, LogIn, MoreHorizontal } from 'lucide-react';
 import { getStatusIcon } from './maintenance-requests-manager';
 import formatDate from '@/utils/format-date';
 
@@ -779,6 +779,8 @@ export const paymentHistoryManagerColumn: ColumnDef<PaymentHistoryManager>[] = [
 export const usersAdminColumn = (
   onStatusUpdate: (maintenanceId: string, newStatus: string) => void,
   viewItem: (maintenanceId: {}) => void,
+  onLoginAs?: (user: any) => void,
+  currentUserEmail?: string | null,
 ): ColumnDef<any>[] => [
     {
       accessorKey: 'userName',
@@ -882,25 +884,55 @@ export const usersAdminColumn = (
           { value: 'rejected', label: 'Rejected', color: 'text-red-600' },
         ];
 
+        const isSelf =
+          !!currentUserEmail &&
+          !!row.original.email &&
+          String(row.original.email).toLowerCase() === String(currentUserEmail).toLowerCase();
+
         return (
-          <DropdownMenu>
-            <DropdownMenuTrigger>
-              <span className='h-8 w-8 p-0'>
-                <MoreHorizontal className='h-4 w-4' />
-              </span>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align='end'>
-              <span
-                onClick={() => viewItem(row.original)}
-                className='flex items-center p-2 text-sm cursor-pointer gap-2 hover:text-blue-400 hover:underline'
+          <div className='flex items-center gap-2'>
+            {onLoginAs && (
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                disabled={isSelf || !row.original.email}
+                onClick={() => onLoginAs(row.original)}
+                className='h-7 gap-1.5 px-2.5 text-xs'
+                title={isSelf ? 'Currently logged in as this account' : `Log in as ${row.original.email}`}
               >
-                View
-              </span>
-              <hr />
-              <DropdownMenuItem>Deactivate Account</DropdownMenuItem>
-              <DropdownMenuItem>Resend Verification Email</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <LogIn className='h-3.5 w-3.5' />
+                Login As
+              </Button>
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger>
+                <span className='h-8 w-8 p-0 inline-flex items-center justify-center'>
+                  <MoreHorizontal className='h-4 w-4' />
+                </span>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align='end'>
+                <span
+                  onClick={() => viewItem(row.original)}
+                  className='flex items-center p-2 text-sm cursor-pointer gap-2 hover:text-blue-400 hover:underline'
+                >
+                  View
+                </span>
+                {onLoginAs && !isSelf && row.original.email && (
+                  <DropdownMenuItem
+                    onClick={() => onLoginAs(row.original)}
+                    className='cursor-pointer gap-2'
+                  >
+                    <LogIn className='h-3.5 w-3.5' />
+                    Login As User
+                  </DropdownMenuItem>
+                )}
+                <hr />
+                <DropdownMenuItem>Deactivate Account</DropdownMenuItem>
+                <DropdownMenuItem>Resend Verification Email</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         );
       },
     },

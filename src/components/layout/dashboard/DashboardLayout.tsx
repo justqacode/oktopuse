@@ -1,4 +1,5 @@
 import { AppSidebar } from '@/components/app-sidebar';
+import { ImpersonationBanner } from '@/components/ImpersonationBanner';
 import { SiteHeader } from '@/components/site-header';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 
@@ -17,6 +18,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       <AppSidebar />
 
       <SidebarInset>
+        <ImpersonationBanner />
         <SiteHeader />
         <main>{children}</main>
       </SidebarInset>
