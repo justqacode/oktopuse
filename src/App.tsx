@@ -15,6 +15,7 @@ import PaymentHistoryManager from './pages/dashboard/manager/dashboard-payments-
 import OktopuseTerms from './pages/Terms';
 import OktopusePrivacy from './pages/Privacy-policy';
 import AboutUs from './pages/About';
+import Features from './pages/Features';
 import GA4RouteTracker from './lib/GA4RouteTracker';
 import { config } from './config/app.config';
 import AssociateAccount from './pages/dashboard/associate-account';
@@ -132,6 +133,15 @@ function AboutPage() {
   return <AboutUs />;
 }
 
+function FeaturesPage() {
+  useSEO({
+    title: 'Features',
+    description:
+      'Explore all Oktopuse features: rent collection, expense receipts, maintenance tracking, property intelligence, documents, and messaging.',
+  });
+  return <Features />;
+}
+
 function TermsPage() {
   useSEO({
     title: 'Terms',
@@ -243,6 +253,7 @@ export default function App() {
               <Route path='/verify' element={<VerifyPage />} />
               <Route path='/verify/:id' element={<VerifyPage />} />
               <Route path='/2fa' element={<TwoFactorPage />} />
+              <Route path='/features' element={<FeaturesPage />} />
               <Route path='/about' element={<AboutPage />} />
               <Route path='/terms' element={<TermsPage />} />
               <Route path='/privacy-policy' element={<PrivacyPage />} />

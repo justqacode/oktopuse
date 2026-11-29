@@ -40,6 +40,11 @@ export const Footer = () => {
                 </Link>
               </li>
               <li>
+                <Link to='/features' className='hover:text-primary transition-colors duration-200'>
+                  Features
+                </Link>
+              </li>
+              <li>
                 <Link to='/about' className='hover:text-primary transition-colors duration-200'>
                   About Us
                 </Link>

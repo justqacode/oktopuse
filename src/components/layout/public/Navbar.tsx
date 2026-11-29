@@ -80,10 +80,10 @@ export const Navbar = () => {
               <NavigationMenuItem>
                 <div>
                   <NavigationMenuLink
-                    href='/about'
+                    asChild
                     className='group inline-flex h-10 w-max items-center justify-center rounded-md bg-transparent px-4 py-2 text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground focus:outline-none cursor-pointer'
                   >
-                    About Us
+                    <Link to='/features'>Features</Link>
                   </NavigationMenuLink>
                 </div>
               </NavigationMenuItem>
@@ -173,11 +173,19 @@ export const Navbar = () => {
                   </Link> */}
 
                   <Link
-                    to='/about'
+                    to='/features'
                     className='text-base font-medium hover:text-primary'
                     onClick={() => setOpen(false)}
                   >
-                    About Us
+                    Features
+                  </Link>
+
+                  <Link
+                    to='/pricing'
+                    className='text-base font-medium hover:text-primary'
+                    onClick={() => setOpen(false)}
+                  >
+                    Pricing
                   </Link>
 
                   {user ? (
