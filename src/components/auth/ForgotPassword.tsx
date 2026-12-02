@@ -1,7 +1,7 @@
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { forgotPasswordSchema } from './schemas';
-import { Eye, EyeOff, LogIn, Check } from 'lucide-react';
+import { ArrowLeft, LogIn } from 'lucide-react';
 import type z from 'zod';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/auth/authStore';
@@ -97,6 +97,17 @@ export const ForgotPasswordForm = () => {
           </>
         )}
       </button>
+
+      {/* Back to Login */}
+      <div className='text-center pt-1'>
+        <Link
+          to='/login'
+          className='inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline'
+        >
+          <ArrowLeft className='w-4 h-4' />
+          Back to Login
+        </Link>
+      </div>
     </form>
   );
 };

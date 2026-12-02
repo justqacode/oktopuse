@@ -1,5 +1,4 @@
-import { useMemo } from 'react';
-import { useForm, useFieldArray } from 'react-hook-form';
+import { useForm, useFieldArray, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { gql } from '@apollo/client';
@@ -55,13 +54,22 @@ export const GENERATE_RENT_HISTORY_PDF = gql`
 
 const METHODS = ['Cash', 'Check', 'ACH', 'Card', 'Zelle', 'Other'] as const;
 const STATUSES = ['paid', 'pending', 'late', 'partial'] as const;
+const MAX_NOTE_LENGTH = 120;
+
+const parseAmount = (value: unknown): number => {
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : 0;
+  const parsed = parseFloat(String(value ?? '').trim());
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+};
+
+const roundCents = (value: number): number => Math.round(value * 100) / 100;
 
 const entrySchema = z.object({
   date: z.string().min(1, 'Required'),
   amount: z.coerce.number().positive('Must be > 0'),
   method: z.string().min(1, 'Required'),
   status: z.string().min(1, 'Required'),
-  note: z.string().optional(),
+  note: z.string().max(MAX_NOTE_LENGTH, `Note must be at most ${MAX_NOTE_LENGTH} characters`).optional(),
 });
 
 const schema = z.object({
@@ -105,19 +113,22 @@ export function CreateRentHistoryDialog({ open, onOpenChange, onCreated }: Props
   });
 
   const { fields, append, remove } = useFieldArray({ control: form.control, name: 'entries' });
-  const watchedEntries = form.watch('entries');
-  const total = useMemo(
-    () => (watchedEntries || []).reduce((sum, e) => sum + (Number(e?.amount) || 0), 0),
-    [watchedEntries],
+  const watchedEntries = useWatch({ control: form.control, name: 'entries' });
+  const watchedRecipientID = useWatch({ control: form.control, name: 'recipientID' });
+  const watchedManagementFee = useWatch({ control: form.control, name: 'managementFee' });
+  const watchedMiscFees = useWatch({ control: form.control, name: 'miscellaneousFees' });
+
+  const total = roundCents(
+    (watchedEntries || []).reduce((sum, e) => sum + parseAmount(e?.amount), 0),
   );
-  const selectedRecipient = recipients.find((r) => r.id === form.watch('recipientID'));
+  const selectedRecipient = recipients.find((r) => r.id === watchedRecipientID);
   const selectedRoles = Array.isArray(selectedRecipient?.role)
     ? selectedRecipient.role
     : [selectedRecipient?.role];
   const isTenant = !!selectedRecipient && !selectedRoles.includes('landlord');
-  const managementFee = isTenant ? 0 : Number(form.watch('managementFee')) || 0;
-  const miscFees = Number(form.watch('miscellaneousFees')) || 0;
-  const totalPayout = total - managementFee - miscFees;
+  const managementFee = isTenant ? 0 : roundCents(parseAmount(watchedManagementFee));
+  const miscFees = roundCents(parseAmount(watchedMiscFees));
+  const totalPayout = roundCents(total - managementFee - miscFees);
 
   const onSubmit = async (values: FormOutput) => {
     const recipient = recipients.find((r) => r.id === values.recipientID);
@@ -269,7 +280,7 @@ export function CreateRentHistoryDialog({ open, onOpenChange, onCreated }: Props
                     control={form.control}
                     name={`entries.${i}.amount`}
                     render={({ field }) => (
-                      <FormItem className='md:col-span-2'>
+                      <FormItem className='md:col-span-3'>
                         <FormLabel className='text-xs'>Rent Received</FormLabel>
                         <FormControl>
                           <Input
@@ -288,7 +299,7 @@ export function CreateRentHistoryDialog({ open, onOpenChange, onCreated }: Props
                     control={form.control}
                     name={`entries.${i}.method`}
                     render={({ field }) => (
-                      <FormItem className='md:col-span-2'>
+                      <FormItem className='md:col-span-3'>
                         <FormLabel className='text-xs'>Method</FormLabel>
                         <Select onValueChange={field.onChange} value={field.value}>
                           <FormControl>
@@ -330,18 +341,6 @@ export function CreateRentHistoryDialog({ open, onOpenChange, onCreated }: Props
                       </FormItem>
                     )}
                   />
-                  <FormField
-                    control={form.control}
-                    name={`entries.${i}.note`}
-                    render={({ field }) => (
-                      <FormItem className='col-span-2 md:col-span-2'>
-                        <FormLabel className='text-xs'>Note</FormLabel>
-                        <FormControl>
-                          <Input {...field} value={field.value ?? ''} />
-                        </FormControl>
-                      </FormItem>
-                    )}
-                  />
                   <div className='flex items-end justify-end md:col-span-1'>
                     <Button
                       type='button'
@@ -354,6 +353,38 @@ export function CreateRentHistoryDialog({ open, onOpenChange, onCreated }: Props
                       <Trash2 className='h-4 w-4' />
                     </Button>
                   </div>
+                  <FormField
+                    control={form.control}
+                    name={`entries.${i}.note`}
+                    render={({ field }) => {
+                      const noteLen = (field.value ?? '').length;
+                      return (
+                        <FormItem className='col-span-2 md:col-span-12'>
+                          <div className='flex items-center justify-between'>
+                            <FormLabel className='text-xs'>Note</FormLabel>
+                            <span
+                              className={`text-[11px] tabular-nums ${
+                                noteLen >= MAX_NOTE_LENGTH
+                                  ? 'text-destructive font-medium'
+                                  : 'text-muted-foreground'
+                              }`}
+                            >
+                              {noteLen}/{MAX_NOTE_LENGTH}
+                            </span>
+                          </div>
+                          <FormControl>
+                            <Input
+                              maxLength={MAX_NOTE_LENGTH}
+                              placeholder='Optional note (max 120 characters)'
+                              {...field}
+                              value={field.value ?? ''}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      );
+                    }}
+                  />
                 </div>
               ))}
               {form.formState.errors.entries?.message && (

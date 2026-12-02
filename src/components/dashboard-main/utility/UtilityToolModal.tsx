@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { useLazyQuery } from '@apollo/client/react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { gql } from '@apollo/client';
+import { useLazyQuery, useQuery } from '@apollo/client/react';
 import {
   Dialog,
   DialogClose,
@@ -19,7 +20,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { AlertCircle, Code2, Loader2, Search, X } from 'lucide-react';
+import { AlertCircle, Code2, Loader2, Lock, Search, X } from 'lucide-react';
+import { useAuthStore } from '@/auth/authStore';
 import {
   GET_MARKET_STATISTICS,
   GET_PROPERTY_RECORDS,
@@ -37,6 +39,21 @@ import {
   RentEstimateResponseView,
   ValueEstimateResponseView,
 } from './UtilityResponseViews';
+
+const GET_LANDLORD_PROPERTIES = gql`
+  query GetLandlordPropertiesForUtility {
+    getMyProperties {
+      id
+      name
+      address {
+        street
+        city
+        state
+        zip
+      }
+    }
+  }
+`;
 
 const TOOL_META: Record<
   UtilityToolId,
@@ -68,6 +85,16 @@ const TOOL_META: Record<
   },
 };
 
+interface LandlordPropertyOption {
+  id: string;
+  name: string;
+  street: string;
+  city: string;
+  state: string;
+  zip: string;
+  formattedAddress: string;
+}
+
 interface UtilityToolModalProps {
   toolId: UtilityToolId | null;
   open: boolean;
@@ -75,6 +102,75 @@ interface UtilityToolModalProps {
 }
 
 export function UtilityToolModal({ toolId, open, onOpenChange }: UtilityToolModalProps) {
+  const { user } = useAuthStore();
+
+  const roles = useMemo(() => {
+    if (!user?.role) return [];
+    const list = Array.isArray(user.role) ? user.role : [user.role];
+    return list.map((r) => String(r).trim().toLowerCase());
+  }, [user?.role]);
+
+  const isLandlordOnly =
+    roles.includes('landlord') && !roles.includes('admin') && !roles.includes('manager');
+
+  const { data: landlordPropsData, loading: loadingLandlordProps } = useQuery<any>(
+    GET_LANDLORD_PROPERTIES,
+    {
+      skip: !open || !isLandlordOnly,
+      fetchPolicy: 'cache-and-network',
+    },
+  );
+
+  const landlordProperties: LandlordPropertyOption[] = useMemo(() => {
+    const rawProps = landlordPropsData?.getMyProperties || [];
+    const mapped: LandlordPropertyOption[] = rawProps
+      .map((prop: any) => {
+        const street = String(prop?.address?.street || '').trim();
+        const city = String(prop?.address?.city || '').trim();
+        const state = String(prop?.address?.state || '').trim();
+        const zip = String(prop?.address?.zip || '').trim();
+        const formattedAddress = [street, city, state, zip].filter(Boolean).join(', ');
+        return {
+          id: String(prop.id),
+          name: String(prop.name || formattedAddress || 'My Property'),
+          street,
+          city,
+          state,
+          zip,
+          formattedAddress,
+        };
+      })
+      .filter((p: LandlordPropertyOption) => Boolean(p.formattedAddress || p.zip));
+
+    if (mapped.length > 0) return mapped;
+
+    // Fallback to address fields stored on the user profile if no property record exists yet
+    const fallbackStreet = String(user?.tenantInfo?.rentalAddress || user?.address || '').trim();
+    const fallbackCity = String(user?.tenantInfo?.rentalCity || '').trim();
+    const fallbackState = String(user?.tenantInfo?.rentalState || '').trim();
+    const fallbackZip = String(user?.tenantInfo?.rentalZip || '').trim();
+    const fallbackFormatted = [fallbackStreet, fallbackCity, fallbackState, fallbackZip]
+      .filter(Boolean)
+      .join(', ');
+
+    if (fallbackFormatted || fallbackZip) {
+      return [
+        {
+          id: 'profile-address',
+          name: 'My Property',
+          street: fallbackStreet,
+          city: fallbackCity,
+          state: fallbackState,
+          zip: fallbackZip,
+          formattedAddress: fallbackFormatted,
+        },
+      ];
+    }
+
+    return [];
+  }, [landlordPropsData, user]);
+
+  const [selectedLandlordPropId, setSelectedLandlordPropId] = useState<string>('');
   const [address, setAddress] = useState('');
   const [zipCode, setZipCode] = useState('');
   const [city, setCity] = useState('');
@@ -106,6 +202,40 @@ export function UtilityToolModal({ toolId, open, onOpenChange }: UtilityToolModa
     getMarketStatistics: MarketStatistics;
   }>(GET_MARKET_STATISTICS, { fetchPolicy: 'network-only' });
 
+  const activeLandlordProperty = useMemo(() => {
+    if (!isLandlordOnly || landlordProperties.length === 0) return null;
+    return (
+      landlordProperties.find((p) => p.id === selectedLandlordPropId) || landlordProperties[0]
+    );
+  }, [isLandlordOnly, landlordProperties, selectedLandlordPropId]);
+
+  useEffect(() => {
+    if (isLandlordOnly && landlordProperties.length > 0) {
+      const stillValid = landlordProperties.some((p) => p.id === selectedLandlordPropId);
+      if (!stillValid) {
+        setSelectedLandlordPropId(landlordProperties[0].id);
+      }
+    }
+  }, [isLandlordOnly, landlordProperties, selectedLandlordPropId]);
+
+  useEffect(() => {
+    if (!isLandlordOnly) return;
+    if (activeLandlordProperty) {
+      setAddress(activeLandlordProperty.formattedAddress);
+      setZipCode(activeLandlordProperty.zip);
+      setCity(activeLandlordProperty.city);
+      setStateCode(activeLandlordProperty.state);
+      setCompCount('5');
+      setDataType('All');
+      setHistoryRange('6');
+    } else {
+      setAddress('');
+      setZipCode('');
+      setCity('');
+      setStateCode('');
+    }
+  }, [isLandlordOnly, activeLandlordProperty, open, toolId]);
+
   useEffect(() => {
     setFormError(null);
     setShowRawJson(false);
@@ -133,77 +263,101 @@ export function UtilityToolModal({ toolId, open, onOpenChange }: UtilityToolModa
           ? valueEstimateData
           : marketStatsData;
 
+  const lockedInputClass = isLandlordOnly
+    ? 'bg-muted/60 text-muted-foreground cursor-not-allowed'
+    : '';
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setFormError(null);
 
+    // For landlords, always enforce their own property address & default parameters
+    const effectiveAddress = isLandlordOnly
+      ? activeLandlordProperty?.formattedAddress || ''
+      : address.trim();
+    const effectiveZip = isLandlordOnly ? activeLandlordProperty?.zip || '' : zipCode.trim();
+    const effectiveCity = isLandlordOnly ? activeLandlordProperty?.city || '' : city.trim();
+    const effectiveState = isLandlordOnly ? activeLandlordProperty?.state || '' : stateCode.trim();
+    const effectiveCompCount = isLandlordOnly ? 5 : Number(compCount);
+    const effectiveDataType = isLandlordOnly ? 'All' : dataType || 'All';
+    const effectiveHistoryRange = isLandlordOnly ? 6 : Number(historyRange);
+
+    if (isLandlordOnly && !activeLandlordProperty) {
+      setFormError('No property address is associated with your landlord account yet.');
+      return;
+    }
+
     try {
       if (toolId === 'property-records') {
-        const trimmedAddress = address.trim();
-        const trimmedZip = zipCode.trim();
-        const trimmedCity = city.trim();
-        const trimmedState = stateCode.trim();
-
-        if (!trimmedAddress && !trimmedZip && !trimmedCity) {
+        if (!effectiveAddress && !effectiveZip && !effectiveCity) {
           setFormError('Enter an address, ZIP code, or city to search property records.');
           return;
         }
 
         const result = await fetchPropertyRecords({
-          variables: {
-            address: trimmedAddress || undefined,
-            zipCode: trimmedZip || undefined,
-            city: trimmedCity || undefined,
-            state: trimmedState || undefined,
-          },
+          variables: isLandlordOnly && effectiveAddress
+            ? { address: effectiveAddress }
+            : {
+                address: effectiveAddress || undefined,
+                zipCode: effectiveZip || undefined,
+                city: effectiveCity || undefined,
+                state: effectiveState || undefined,
+              },
         });
         if (result.data?.getPropertyRecords) {
           setPropertyRecordsData(result.data.getPropertyRecords);
         }
       } else if (toolId === 'rent-estimate') {
-        const trimmedAddress = address.trim();
-        if (!trimmedAddress) {
+        if (!effectiveAddress) {
           setFormError('Please enter a property address.');
           return;
         }
-        const parsedComps = Number(compCount);
         const result = await fetchRentEstimate({
           variables: {
-            address: trimmedAddress,
-            compCount: Number.isFinite(parsedComps) && parsedComps > 0 ? parsedComps : 5,
+            address: effectiveAddress,
+            compCount:
+              Number.isFinite(effectiveCompCount) && effectiveCompCount > 0
+                ? effectiveCompCount
+                : 5,
           },
         });
         if (result.data?.getRentEstimate) {
           setRentEstimateData(result.data.getRentEstimate);
         }
       } else if (toolId === 'value-estimate') {
-        const trimmedAddress = address.trim();
-        if (!trimmedAddress) {
+        if (!effectiveAddress) {
           setFormError('Please enter a property address.');
           return;
         }
-        const parsedComps = Number(compCount);
         const result = await fetchValueEstimate({
           variables: {
-            address: trimmedAddress,
-            compCount: Number.isFinite(parsedComps) && parsedComps > 0 ? parsedComps : 5,
+            address: effectiveAddress,
+            compCount:
+              Number.isFinite(effectiveCompCount) && effectiveCompCount > 0
+                ? effectiveCompCount
+                : 5,
           },
         });
         if (result.data?.getValueEstimate) {
           setValueEstimateData(result.data.getValueEstimate);
         }
       } else if (toolId === 'market-statistics') {
-        const trimmedZip = zipCode.trim();
-        if (!trimmedZip) {
-          setFormError('Please enter a ZIP code.');
+        if (!effectiveZip) {
+          setFormError(
+            isLandlordOnly
+              ? 'Your property record does not have a ZIP code set.'
+              : 'Please enter a ZIP code.',
+          );
           return;
         }
-        const parsedRange = Number(historyRange);
         const result = await fetchMarketStats({
           variables: {
-            zipCode: trimmedZip,
-            dataType: dataType || 'All',
-            historyRange: Number.isFinite(parsedRange) && parsedRange > 0 ? parsedRange : 6,
+            zipCode: effectiveZip,
+            dataType: effectiveDataType,
+            historyRange:
+              Number.isFinite(effectiveHistoryRange) && effectiveHistoryRange > 0
+                ? effectiveHistoryRange
+                : 6,
           },
         });
         if (result.data?.getMarketStatistics) {
@@ -248,6 +402,37 @@ export function UtilityToolModal({ toolId, open, onOpenChange }: UtilityToolModa
             onSubmit={handleSubmit}
             className='rounded-xl border border-border/70 bg-muted/20 p-4 space-y-4'
           >
+            {isLandlordOnly && (
+              <div className='flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/80 px-3 py-2 text-xs text-muted-foreground'>
+                <span className='inline-flex items-center gap-1.5 font-medium'>
+                  <Lock className='h-3.5 w-3.5 text-primary' />
+                  {loadingLandlordProps
+                    ? 'Loading your property address...'
+                    : activeLandlordProperty
+                      ? 'Fields are locked to your property address.'
+                      : 'No property address found for your account.'}
+                </span>
+
+                {landlordProperties.length > 1 && (
+                  <Select
+                    value={activeLandlordProperty?.id || ''}
+                    onValueChange={setSelectedLandlordPropId}
+                  >
+                    <SelectTrigger className='h-7 w-auto min-w-[200px] text-xs'>
+                      <SelectValue placeholder='Select your property' />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {landlordProperties.map((prop) => (
+                        <SelectItem key={prop.id} value={prop.id}>
+                          {prop.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
+            )}
+
             {toolId === 'property-records' && (
               <div className='grid grid-cols-1 sm:grid-cols-12 gap-3'>
                 <div className='sm:col-span-6 space-y-1.5'>
@@ -258,7 +443,12 @@ export function UtilityToolModal({ toolId, open, onOpenChange }: UtilityToolModa
                     id='utility-address'
                     placeholder='5500 Grand Lake Dr, San Antonio, TX, 78244'
                     value={address}
-                    onChange={(e) => setAddress(e.target.value)}
+                    readOnly={isLandlordOnly}
+                    disabled={isLandlordOnly}
+                    className={lockedInputClass}
+                    onChange={(e) => {
+                      if (!isLandlordOnly) setAddress(e.target.value);
+                    }}
                   />
                 </div>
                 <div className='sm:col-span-2 space-y-1.5'>
@@ -269,7 +459,12 @@ export function UtilityToolModal({ toolId, open, onOpenChange }: UtilityToolModa
                     id='utility-zip'
                     placeholder='78244'
                     value={zipCode}
-                    onChange={(e) => setZipCode(e.target.value)}
+                    readOnly={isLandlordOnly}
+                    disabled={isLandlordOnly}
+                    className={lockedInputClass}
+                    onChange={(e) => {
+                      if (!isLandlordOnly) setZipCode(e.target.value);
+                    }}
                   />
                 </div>
                 <div className='sm:col-span-2 space-y-1.5'>
@@ -280,7 +475,12 @@ export function UtilityToolModal({ toolId, open, onOpenChange }: UtilityToolModa
                     id='utility-city'
                     placeholder='San Antonio'
                     value={city}
-                    onChange={(e) => setCity(e.target.value)}
+                    readOnly={isLandlordOnly}
+                    disabled={isLandlordOnly}
+                    className={lockedInputClass}
+                    onChange={(e) => {
+                      if (!isLandlordOnly) setCity(e.target.value);
+                    }}
                   />
                 </div>
                 <div className='sm:col-span-2 space-y-1.5'>
@@ -291,7 +491,12 @@ export function UtilityToolModal({ toolId, open, onOpenChange }: UtilityToolModa
                     id='utility-state'
                     placeholder='TX'
                     value={stateCode}
-                    onChange={(e) => setStateCode(e.target.value)}
+                    readOnly={isLandlordOnly}
+                    disabled={isLandlordOnly}
+                    className={lockedInputClass}
+                    onChange={(e) => {
+                      if (!isLandlordOnly) setStateCode(e.target.value);
+                    }}
                   />
                 </div>
               </div>
@@ -307,7 +512,12 @@ export function UtilityToolModal({ toolId, open, onOpenChange }: UtilityToolModa
                     id='utility-avm-address'
                     placeholder='5500 Grand Lake Dr, San Antonio, TX, 78244'
                     value={address}
-                    onChange={(e) => setAddress(e.target.value)}
+                    readOnly={isLandlordOnly}
+                    disabled={isLandlordOnly}
+                    className={lockedInputClass}
+                    onChange={(e) => {
+                      if (!isLandlordOnly) setAddress(e.target.value);
+                    }}
                   />
                 </div>
                 <div className='sm:col-span-3 space-y-1.5'>
@@ -320,7 +530,12 @@ export function UtilityToolModal({ toolId, open, onOpenChange }: UtilityToolModa
                     min={1}
                     max={25}
                     value={compCount}
-                    onChange={(e) => setCompCount(e.target.value)}
+                    readOnly={isLandlordOnly}
+                    disabled={isLandlordOnly}
+                    className={lockedInputClass}
+                    onChange={(e) => {
+                      if (!isLandlordOnly) setCompCount(e.target.value);
+                    }}
                   />
                 </div>
               </div>
@@ -336,15 +551,29 @@ export function UtilityToolModal({ toolId, open, onOpenChange }: UtilityToolModa
                     id='utility-market-zip'
                     placeholder='29611'
                     value={zipCode}
-                    onChange={(e) => setZipCode(e.target.value)}
+                    readOnly={isLandlordOnly}
+                    disabled={isLandlordOnly}
+                    className={lockedInputClass}
+                    onChange={(e) => {
+                      if (!isLandlordOnly) setZipCode(e.target.value);
+                    }}
                   />
                 </div>
                 <div className='sm:col-span-4 space-y-1.5'>
                   <Label htmlFor='utility-data-type' className='text-xs font-medium'>
                     Data Type
                   </Label>
-                  <Select value={dataType} onValueChange={setDataType}>
-                    <SelectTrigger id='utility-data-type' className='w-full'>
+                  <Select
+                    value={dataType}
+                    onValueChange={(val) => {
+                      if (!isLandlordOnly) setDataType(val);
+                    }}
+                    disabled={isLandlordOnly}
+                  >
+                    <SelectTrigger
+                      id='utility-data-type'
+                      className={`w-full ${lockedInputClass}`}
+                    >
                       <SelectValue placeholder='Select data type' />
                     </SelectTrigger>
                     <SelectContent>
@@ -364,14 +593,23 @@ export function UtilityToolModal({ toolId, open, onOpenChange }: UtilityToolModa
                     min={1}
                     max={24}
                     value={historyRange}
-                    onChange={(e) => setHistoryRange(e.target.value)}
+                    readOnly={isLandlordOnly}
+                    disabled={isLandlordOnly}
+                    className={lockedInputClass}
+                    onChange={(e) => {
+                      if (!isLandlordOnly) setHistoryRange(e.target.value);
+                    }}
                   />
                 </div>
               </div>
             )}
 
             <div className='flex flex-wrap items-center justify-between gap-2 pt-1'>
-              <Button type='submit' disabled={isLoading} className='gap-2'>
+              <Button
+                type='submit'
+                disabled={isLoading || (isLandlordOnly && (loadingLandlordProps || !activeLandlordProperty))}
+                className='gap-2'
+              >
                 {isLoading ? (
                   <>
                     <Loader2 className='h-4 w-4 animate-spin' />
@@ -417,9 +655,18 @@ export function UtilityToolModal({ toolId, open, onOpenChange }: UtilityToolModa
 
           {!isLoading && !activeResponse && !displayError && (
             <div className='rounded-xl border border-dashed border-border/80 py-10 px-4 text-center text-sm text-muted-foreground'>
-              Enter search details above and click{' '}
-              <span className='font-medium text-foreground'>{meta.submitLabel}</span> to view the
-              response here.
+              {isLandlordOnly ? (
+                <>
+                  Click <span className='font-medium text-foreground'>{meta.submitLabel}</span> to
+                  view live data for your property.
+                </>
+              ) : (
+                <>
+                  Enter search details above and click{' '}
+                  <span className='font-medium text-foreground'>{meta.submitLabel}</span> to view
+                  the response here.
+                </>
+              )}
             </div>
           )}
 

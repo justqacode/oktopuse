@@ -28,6 +28,14 @@ const GET_LANDLORD_RENT_PAYMENT_HISTORY = gql`
   }
 `;
 
+const GET_MY_PROPERTIES_COUNT = gql`
+  query GetMyPropertiesCountLandlord {
+    getMyProperties {
+      id
+    }
+  }
+`;
+
 const tabs = [
   { value: 'payment-history', label: 'Payment History' },
   { value: 'properties', label: 'Properties' },
@@ -44,16 +52,26 @@ export default function DashboardHomeLandlord() {
     fetchPolicy: 'cache-and-network',
   });
 
+  const { data: propertiesData } = useQuery<any>(GET_MY_PROPERTIES_COUNT, {
+    fetchPolicy: 'cache-and-network',
+    errorPolicy: 'ignore',
+  });
+
   const totalAmountReceived = data?.getPayHistoryByLandLord?.totalAmountReceived ?? 0;
   const records = data?.getPayHistoryByLandLord?.records ?? [];
+  const totalUnits = propertiesData?.getMyProperties?.length ?? 0;
 
   return (
     <div className='flex flex-1 flex-col'>
       <div className='@container/main flex flex-1 flex-col gap-2'>
         <div className='flex flex-col gap-4 py-4 md:gap-6 md:py-6'>
           <div className='*:data-[slot=card]:from-primary/5 *:data-[slot=card]:to-card dark:*:data-[slot=card]:bg-card grid grid-cols-1 gap-4 px-4 *:data-[slot=card]:bg-gradient-to-t *:data-[slot=card]:shadow-xs lg:px-6 @xl/main:grid-cols-2 @5xl/main:grid-cols-4'>
-            <DashCard cardDescription='Total Properties' cardMainContent='1' />
-            <DashCard cardDescription='Total Units' cardMainContent='1' />
+            <DashCard
+              cardDescription='Property Details'
+              cardMainContent='Air filter sizes: 12x14'
+              contentClassName='text-sm font-normal'
+            />
+            <DashCard cardDescription='Total Units' cardMainContent={totalUnits} />
             <DashCard cardDescription='Occupied Units' cardMainContent='1' />
             <DashCard cardDescription='Total Rent Remitted' cardMainContent={formatCurrency(totalAmountReceived)} />
           </div>
@@ -67,8 +85,8 @@ export default function DashboardHomeLandlord() {
                 activeTab === 'expenses'
                   ? <ExpensesHistory.HeaderButton />
                   : activeTab === 'maintenance-requests'
-                  ? <MaintenanceRequestsLandlord.HeaderButton />
-                  : null
+                    ? <MaintenanceRequestsLandlord.HeaderButton />
+                    : null
               }
             >
               <TabsContent value='payment-history'>

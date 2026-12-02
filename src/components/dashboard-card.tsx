@@ -8,6 +8,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import type { ReactNode } from 'react';
+import { cn } from '@/lib/utils';
 
 type CardTypes = {
   cardDescription: string;
@@ -16,6 +17,7 @@ type CardTypes = {
   footerTop?: ReactNode;
   footerBottom?: ReactNode;
   bgClass?: string;
+  contentClassName?: string;
 };
 
 export const DashCard = ({
@@ -25,20 +27,20 @@ export const DashCard = ({
   footerTop,
   footerBottom,
   bgClass,
+  contentClassName,
 }: CardTypes) => {
   return (
     <Card className={'@container/card border border-border/70 hover:border-primary/30 shadow-xs hover:shadow-md transition-all duration-300 hover:-translate-y-0.5 bg-card text-card-foreground ' + (bgClass ? ' ' + bgClass : '')}>
       <CardHeader className='pb-3'>
         <CardDescription className='text-xs font-semibold uppercase tracking-wider text-muted-foreground'>{cardDescription}</CardDescription>
-        {footerTop || footerBottom ? (
-          <CardTitle className='text-2xl font-extrabold tracking-tight tabular-nums @[250px]/card:text-3xl text-foreground mt-1'>
-            {cardMainContent}
-          </CardTitle>
-        ) : (
-          <CardTitle className='pt-6 text-2xl font-extrabold tracking-tight tabular-nums @[250px]/card:text-3xl text-foreground mt-1'>
-            {cardMainContent}
-          </CardTitle>
-        )}
+        <CardTitle
+          className={cn(
+            footerTop || footerBottom ? 'mt-1 text-foreground' : 'pt-6 mt-1 text-foreground',
+            contentClassName ?? 'text-2xl font-extrabold tracking-tight tabular-nums @[250px]/card:text-3xl',
+          )}
+        >
+          {cardMainContent}
+        </CardTitle>
         {topright && (
           <CardAction>
             <Badge variant='secondary' className='text-[10px] font-bold px-2 py-0.5 rounded-full'>{topright}</Badge>
