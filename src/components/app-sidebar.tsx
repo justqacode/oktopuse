@@ -68,7 +68,7 @@ const data = {
       title: 'Associate Accounts',
       url: '/dashboard/associate-accounts',
       icon: IconUsers,
-      roles: ['manager'],
+      roles: ['manager', 'admin'],
     },
     {
       title: 'Messages',

@@ -134,6 +134,14 @@ export function CreateRentHistoryDialog({ open, onOpenChange, onCreated }: Props
     const recipient = recipients.find((r) => r.id === values.recipientID);
     const roles = Array.isArray(recipient?.role) ? recipient.role : [recipient?.role];
     const recipientRole = roles.includes('landlord') ? 'landlord' : 'tenant';
+    const effectiveManagementFee = recipientRole === 'tenant' ? 0 : roundCents(values.managementFee);
+    const effectiveMiscFees = roundCents(values.miscellaneousFees);
+    const amountTenantPaid = roundCents(
+      values.entries.reduce((sum, e) => sum + parseAmount(e.amount), 0),
+    );
+    const amountReceived = roundCents(
+      amountTenantPaid - effectiveManagementFee - effectiveMiscFees,
+    );
 
     try {
       const res = await generate({
@@ -145,8 +153,10 @@ export function CreateRentHistoryDialog({ open, onOpenChange, onCreated }: Props
             periodStart: values.periodStart,
             periodEnd: values.periodEnd,
             entries: values.entries.map((e) => ({ ...e, note: e.note || '' })),
-            managementFee: recipientRole === 'tenant' ? 0 : values.managementFee,
-            miscellaneousFees: values.miscellaneousFees,
+            managementFee: effectiveManagementFee,
+            miscellaneousFees: effectiveMiscFees,
+            amountTenantPaid,
+            amountReceived,
           },
         },
       });
@@ -281,7 +291,7 @@ export function CreateRentHistoryDialog({ open, onOpenChange, onCreated }: Props
                     name={`entries.${i}.amount`}
                     render={({ field }) => (
                       <FormItem className='md:col-span-3'>
-                        <FormLabel className='text-xs'>Rent Received</FormLabel>
+                        <FormLabel className='text-xs'>Rent Expected</FormLabel>
                         <FormControl>
                           <Input
                             type='number'
@@ -363,11 +373,10 @@ export function CreateRentHistoryDialog({ open, onOpenChange, onCreated }: Props
                           <div className='flex items-center justify-between'>
                             <FormLabel className='text-xs'>Note</FormLabel>
                             <span
-                              className={`text-[11px] tabular-nums ${
-                                noteLen >= MAX_NOTE_LENGTH
-                                  ? 'text-destructive font-medium'
-                                  : 'text-muted-foreground'
-                              }`}
+                              className={`text-[11px] tabular-nums ${noteLen >= MAX_NOTE_LENGTH
+                                ? 'text-destructive font-medium'
+                                : 'text-muted-foreground'
+                                }`}
                             >
                               {noteLen}/{MAX_NOTE_LENGTH}
                             </span>

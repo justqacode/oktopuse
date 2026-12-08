@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { CheckCircle2, AlertCircle, Phone, LandPlot } from 'lucide-react';
+import { CheckCircle2, AlertCircle, LandPlot, UserPlus } from 'lucide-react';
+import CreateUserModal from '@/components/dashboard-main/modals/create-user-modal';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -82,6 +83,12 @@ export default function AssociateAccount() {
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState('');
   const [hasChanges, setHasChanges] = useState(false);
+  const [createUserOpen, setCreateUserOpen] = useState(false);
+
+  const userRoles = user?.role
+    ? (Array.isArray(user.role) ? user.role : [user.role]).map((r) => String(r).toLowerCase())
+    : [];
+  const canCreateUser = userRoles.includes('admin') || userRoles.includes('manager');
 
   const [associateProperty] = useMutation<AssociateProps>(ASSOCIATE_MUTATION);
 
@@ -142,11 +149,23 @@ export default function AssociateAccount() {
           <div className='px-4 lg:px-6'>
             <div className='space-y-6'>
               {/* Header */}
-              <div>
-                <h1 className='text-3xl font-bold tracking-tight'>Associate Account</h1>
-                <p className='text-muted-foreground'>
-                  Manage account associations and linked profiles
-                </p>
+              <div className='flex flex-wrap items-center justify-between gap-4'>
+                <div>
+                  <h1 className='text-3xl font-bold tracking-tight'>Associate Account</h1>
+                  <p className='text-muted-foreground'>
+                    Manage account associations and linked profiles
+                  </p>
+                </div>
+                {canCreateUser && (
+                  <Button
+                    type='button'
+                    onClick={() => setCreateUserOpen(true)}
+                    className='gap-2'
+                  >
+                    <UserPlus className='h-4 w-4' />
+                    Create New User
+                  </Button>
+                )}
               </div>
               <Card>
                 <CardHeader>
@@ -264,6 +283,22 @@ export default function AssociateAccount() {
           </div>
         </div>
       </div>
+
+      {canCreateUser && (
+        <CreateUserModal
+          open={createUserOpen}
+          onOpenChange={setCreateUserOpen}
+          onUserCreated={(created) => {
+            if (created.email) {
+              form.setValue('userId', created.email, { shouldValidate: true });
+            }
+            const firstRole = created.role?.[0]?.toLowerCase();
+            if (firstRole === 'landlord' || firstRole === 'tenant') {
+              form.setValue('role', firstRole, { shouldValidate: true });
+            }
+          }}
+        />
+      )}
     </div>
   );
 }
