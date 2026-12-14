@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import type { Role } from '@/types';
 import { MFA_MUTATION, type MFALoginResponse } from '@/components/auth/Verification2FAForm';
 import { setDeviceToken } from '@/auth/deviceToken';
+import { clearAllCookies } from '@/utils/clear-cookies';
 
 export type User = {
   id: string;
@@ -372,6 +373,12 @@ export const useAuthStore = create<AuthState>()(
       logout: (navigate) => {
         set({ token: null, user: null, adminSession: null, expiresAt: null });
         useAuthStore.persist.clearStorage();
+        clearAllCookies();
+        try {
+          sessionStorage.clear();
+        } catch {
+          /* storage unavailable */
+        }
         client.clearStore().catch(() => {});
         navigate('/login');
       },

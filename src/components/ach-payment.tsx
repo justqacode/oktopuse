@@ -1,8 +1,8 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { z } from 'zod';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { CreditCard, X } from 'lucide-react';
+import { Calendar, CheckCircle2, CreditCard, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -13,13 +13,21 @@ import {
   FormLabel,
   FormMessage,
 } from '@/components/ui/form';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { DialogFooter } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/auth/authStore';
+import { usePaymentStore } from '@/stores/usePaymentStore';
 import { Textarea } from './ui/textarea';
 import { config } from '@/config/app.config';
 import { gql } from '@apollo/client';
-import { useMutation } from '@apollo/client/react';
+import { useMutation, useQuery } from '@apollo/client/react';
 
 const formSchema = z.object({
   givenName: z.string().min(1, { message: 'First name is required' }),
@@ -28,7 +36,16 @@ const formSchema = z.object({
     .string()
     .min(1, { message: 'Email is required' })
     .email({ message: 'Please enter a valid email address' }),
-  note: z.string().min(1, { message: 'Note is required' }),
+  rentForMonth: z.string().min(1, { message: 'Please select a rent month' }),
+  amount: z
+    .string()
+    .trim()
+    .min(1, { message: 'Please enter a payment amount' })
+    .refine((val) => {
+      const n = Number(val);
+      return Number.isFinite(n) && n > 0;
+    }, { message: 'Amount must be greater than $0.00' }),
+  note: z.string().optional(),
   referenceId: z.string().min(1, { message: 'Reference ID is required' }),
 });
 
@@ -66,6 +83,11 @@ interface SquarePaymentModalProps {
   onOpenChange: (show: boolean) => void;
 }
 
+interface RentMonthOption {
+  value: string; // YYYY-MM
+  label: string; // e.g. December 2026
+}
+
 const ACH_PAYMENT_MUTATION = gql`
   mutation InitiatePayment(
     $idempotencyKey: String!
@@ -75,6 +97,7 @@ const ACH_PAYMENT_MUTATION = gql`
     $amountMoney: String!
     $referenceId: String!
     $email: String!
+    $rentForMonth: String
   ) {
     initiateSqrPayment(
       idempotencyKey: $idempotencyKey
@@ -84,6 +107,7 @@ const ACH_PAYMENT_MUTATION = gql`
       amountMoney: $amountMoney
       referenceId: $referenceId
       email: $email
+      rentForMonth: $rentForMonth
     ) {
       success
       message
@@ -92,28 +116,116 @@ const ACH_PAYMENT_MUTATION = gql`
   }
 `;
 
+const GET_TENANT_PAID_MONTHS = gql`
+  query GetTenantPaidMonths {
+    getPaymentHistoryByTenantID {
+      _id
+      rentForMonth
+      status
+    }
+  }
+`;
+
 type ACHPaymentProp = {
   initiateSqrPayment: {
-    locationId: string;
-    sourceId: string;
-    idempotencyKey: string;
-    email: string;
-    note: string;
-    referenceId: string;
-    amountMoney: string;
     success: boolean;
     message: string;
     status: string;
   };
 };
 
+const usdFormatter = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+});
+
+function parseYearMonth(raw?: string | null): { year: number; month: number } | null {
+  if (!raw) return null;
+  const trimmed = String(raw).trim();
+  const isoMatch = trimmed.match(/^(\d{4})-(\d{1,2})/);
+  if (isoMatch) {
+    const year = Number(isoMatch[1]);
+    const month = Number(isoMatch[2]) - 1;
+    if (month >= 0 && month <= 11) return { year, month };
+  }
+  const usMatch = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (usMatch) {
+    const month = Number(usMatch[1]) - 1;
+    const year = Number(usMatch[3]);
+    if (month >= 0 && month <= 11) return { year, month };
+  }
+  const dt = new Date(trimmed);
+  if (Number.isNaN(dt.getTime())) return null;
+  return { year: dt.getUTCFullYear(), month: dt.getUTCMonth() };
+}
+
+function normalizeMonthKey(raw?: string | null): string | null {
+  const parsed = parseYearMonth(raw);
+  if (!parsed) return null;
+  return `${parsed.year}-${String(parsed.month + 1).padStart(2, '0')}`;
+}
+
+function buildLeaseMonthOptions(
+  leaseStartRaw?: string | null,
+  leaseEndRaw?: string | null,
+): { options: RentMonthOption[]; hasInvalidRange: boolean } {
+  const now = new Date();
+  const fallbackYM = { year: now.getFullYear(), month: now.getMonth() };
+  const startParsed = parseYearMonth(leaseStartRaw) || fallbackYM;
+  const endParsed = parseYearMonth(leaseEndRaw) || startParsed;
+
+  const startYear = startParsed.year;
+  const startMonth = startParsed.month;
+  const endYear = endParsed.year;
+  const endMonth = endParsed.month;
+
+  if (endYear < startYear || (endYear === startYear && endMonth < startMonth)) {
+    return { options: [], hasInvalidRange: true };
+  }
+
+  const options: RentMonthOption[] = [];
+  let y = startYear;
+  let m = startMonth;
+  const maxMonths = 60;
+
+  while (
+    options.length < maxMonths &&
+    (y < endYear || (y === endYear && m <= endMonth))
+  ) {
+    const value = `${y}-${String(m + 1).padStart(2, '0')}`;
+    const label = new Date(y, m, 1).toLocaleDateString('en-US', {
+      month: 'long',
+      year: 'numeric',
+    });
+    options.push({ value, label });
+    m += 1;
+    if (m > 11) {
+      m = 0;
+      y += 1;
+    }
+  }
+
+  return { options, hasInvalidRange: false };
+}
+
 export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [isInitialized, setIsInitialized] = useState(false);
   const [paymentStatus, setPaymentStatus] = useState<'success' | 'failure' | null>(null);
+  const [locallyPaidMonths, setLocallyPaidMonths] = useState<string[]>([]);
+  const [customMonthAmounts, setCustomMonthAmounts] = useState<Record<string, string>>({});
   const { user } = useAuthStore();
 
   const [achMutation] = useMutation<ACHPaymentProp>(ACH_PAYMENT_MUTATION);
+
+  const { data: paidHistoryData, refetch: refetchPaidMonths } = useQuery<any>(
+    GET_TENANT_PAID_MONTHS,
+    {
+      skip: !open,
+      fetchPolicy: 'cache-and-network',
+      errorPolicy: 'ignore',
+    },
+  );
 
   const paymentsRef = useRef<any>(null);
   const achRef = useRef<any>(null);
@@ -121,73 +233,163 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
   const appId = config.SQUARE_APPLICATION_ID;
   const locationId = config.SQUARE_LOCATION_ID;
 
+  const monthlyRent = Number(user?.tenantInfo?.rentAmount) || 0;
+
+  const { options: allLeaseMonths, hasInvalidRange } = useMemo(
+    () =>
+      buildLeaseMonthOptions(
+        user?.tenantInfo?.leaseStartDate,
+        user?.tenantInfo?.leaseEndDate,
+      ),
+    [user?.tenantInfo?.leaseStartDate, user?.tenantInfo?.leaseEndDate],
+  );
+
+  const paidMonthsSet = useMemo(() => {
+    const set = new Set<string>(locallyPaidMonths);
+    const records = paidHistoryData?.getPaymentHistoryByTenantID || [];
+    for (const rec of records) {
+      const status = String(rec?.status || '').toLowerCase();
+      if (status === 'failed') continue;
+      const key = normalizeMonthKey(rec?.rentForMonth);
+      if (key) set.add(key);
+    }
+    return set;
+  }, [paidHistoryData, locallyPaidMonths]);
+
+  const paidLeaseMonths = useMemo(
+    () => allLeaseMonths.filter((opt) => paidMonthsSet.has(opt.value)),
+    [allLeaseMonths, paidMonthsSet],
+  );
+
+  const availableMonths = useMemo(
+    () => allLeaseMonths.filter((opt) => !paidMonthsSet.has(opt.value)),
+    [allLeaseMonths, paidMonthsSet],
+  );
+
+  const defaultRentStr = monthlyRent > 0 ? monthlyRent.toFixed(2) : '';
+
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
     defaultValues: {
       givenName: user?.firstName || '',
-      familyName: user?.lastName,
+      familyName: user?.lastName || '',
       buyerEmailAddress: user?.email || '',
+      rentForMonth: '',
+      amount: defaultRentStr,
       note: '',
       referenceId: user?.id || '',
     },
   });
+
+  const watchedMonth = useWatch({ control: form.control, name: 'rentForMonth' });
+  const watchedAmount = useWatch({ control: form.control, name: 'amount' });
+
+  const effectiveAmount = useMemo(() => {
+    const parsed = parseFloat(String(watchedAmount ?? '').trim());
+    return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 100) / 100 : 0;
+  }, [watchedAmount]);
+
+  const isCustomAmount =
+    monthlyRent > 0 &&
+    effectiveAmount > 0 &&
+    Math.abs(effectiveAmount - monthlyRent) > 0.001;
+
+  // Sync user defaults and ensure a valid unpaid month is selected
+  useEffect(() => {
+    if (!open) return;
+    form.setValue('givenName', user?.firstName || '');
+    form.setValue('familyName', user?.lastName || '');
+    form.setValue('buyerEmailAddress', user?.email || '');
+    form.setValue('referenceId', user?.id || '');
+
+    const currentSelection = form.getValues('rentForMonth');
+    const isStillAvailable = availableMonths.some((m) => m.value === currentSelection);
+    const nextMonth = isStillAvailable ? currentSelection : availableMonths[0]?.value || '';
+    if (!isStillAvailable) {
+      form.setValue('rentForMonth', nextMonth, {
+        shouldValidate: false,
+      });
+    }
+    if (!form.getValues('amount') && defaultRentStr) {
+      form.setValue('amount', customMonthAmounts[nextMonth] ?? defaultRentStr, {
+        shouldValidate: false,
+      });
+    }
+  }, [open, user, availableMonths, form, defaultRentStr, customMonthAmounts]);
+
+  const handleMonthChange = (nextMonth: string) => {
+    form.setValue('rentForMonth', nextMonth, { shouldValidate: true });
+    form.setValue('amount', customMonthAmounts[nextMonth] ?? defaultRentStr, {
+      shouldValidate: true,
+    });
+  };
+
+  const handleAmountChange = (value: string) => {
+    form.setValue('amount', value, { shouldValidate: true });
+    if (watchedMonth) {
+      setCustomMonthAmounts((prev) => ({ ...prev, [watchedMonth]: value }));
+    }
+  };
+
+  const handleResetAmount = () => {
+    if (!defaultRentStr) return;
+    form.setValue('amount', defaultRentStr, { shouldValidate: true });
+    if (watchedMonth) {
+      setCustomMonthAmounts((prev) => {
+        const next = { ...prev };
+        delete next[watchedMonth];
+        return next;
+      });
+    }
+  };
 
   const initializeACH = async (payments: any): Promise<any> => {
     try {
       const ach = await payments.ach();
       return ach;
     } catch (error) {
-      // console.error('Failed to initialize ACH:', error);
-      toast.error('Failed to initialize ACH:');
+      toast.error('Failed to initialize ACH');
       throw error;
     }
   };
 
   const createPayment = async (token: string, formData: FormValues): Promise<any> => {
-    // const body = JSON.stringify({
-    //   locationId,
-    //   sourceId: token,
-    //   idempotencyKey: window.crypto.randomUUID(),
-    //   email: formData.buyerEmailAddress,
-    //   note: formData.note,
-    //   referenceId: formData.referenceId,
-    //   amountMoney: user?.tenantInfo?.rentAmount,
-    // });
+    const selectedOption = availableMonths.find((m) => m.value === formData.rentForMonth);
+    const monthLabel = selectedOption?.label || formData.rentForMonth;
+    const paymentNote = formData.note?.trim() || `Rent for ${monthLabel}`;
+    const paymentAmount = Math.round(Number(formData.amount) * 100) / 100;
 
-    // const paymentResponse = await fetch('http://localhost:3044/payment', {
-    //   method: 'POST',
-    //   headers: {
-    //     'Content-Type': 'application/json',
-    //   },
-    //   body,
-    // });
+    const { data: paymentResponse } = await achMutation({
+      variables: {
+        locationId,
+        sourceId: token,
+        idempotencyKey: window.crypto.randomUUID(),
+        email: formData.buyerEmailAddress,
+        note: paymentNote,
+        referenceId: formData.referenceId,
+        amountMoney: paymentAmount.toFixed(2),
+        rentForMonth: formData.rentForMonth,
+      },
+    });
 
-    // if (paymentResponse?.ok) {
-    //   return paymentResponse.json();
-    // }
-
-    // const errorBody = await paymentResponse.text();
-    // throw new Error(errorBody);
-
-    try {
-      const { data: paymentResponse } = await achMutation({
-        variables: {
-          locationId,
-          sourceId: token,
-          idempotencyKey: window.crypto.randomUUID(),
-          email: formData.buyerEmailAddress,
-          note: formData.note,
-          referenceId: formData.referenceId,
-          amountMoney: String(user?.tenantInfo?.rentAmount),
-        },
-      });
-
-      if (paymentResponse?.initiateSqrPayment.success) {
-        toast.success(paymentResponse?.initiateSqrPayment.message || 'Payment is processing!');
-      }
-    } catch (error) {
-      error instanceof Error ? error.message : 'Payment failed. Please try again later.';
+    if (!paymentResponse?.initiateSqrPayment?.success) {
+      throw new Error(
+        paymentResponse?.initiateSqrPayment?.message || 'Payment failed. Please try again later.',
+      );
     }
+
+    toast.success(
+      paymentResponse.initiateSqrPayment.message || `${monthLabel} rent marked as Paid!`,
+    );
+
+    // Immediately remove paid month from dropdown and refresh rent history
+    setLocallyPaidMonths((prev) =>
+      prev.includes(formData.rentForMonth) ? prev : [...prev, formData.rentForMonth],
+    );
+    usePaymentStore.getState().triggerRefetch();
+    refetchPaidMonths().catch(() => { });
+
+    return paymentResponse;
   };
 
   const tokenize = async (
@@ -208,10 +410,8 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
 
         if (tokenResult.status === 'OK' && tokenResult.token) {
           try {
-            const paymentResults = await createPayment(tokenResult.token, formData);
+            await createPayment(tokenResult.token, formData);
             setPaymentStatus('success');
-            // toast.success('Payment successful!');
-            // console.debug('Payment Success', paymentResults);
             resolve();
           } catch (paymentError) {
             reject(paymentError);
@@ -240,17 +440,28 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
   const getACHOptions = (data: FormValues): ACHOptions => {
     const billingContact = getBillingContact(data);
     const accountHolderName = `${billingContact.givenName} ${billingContact.familyName}`;
+    const paymentAmount = Math.round(Number(data.amount) * 100) / 100;
 
     return {
       accountHolderName,
       intent: 'CHARGE',
-      // amount: '5000.00',
-      amount: String(user?.tenantInfo?.rentAmount) || '5000.00',
+      amount: paymentAmount.toFixed(2),
       currency: 'USD',
     };
   };
 
   const onSubmit = async (data: FormValues) => {
+    const paymentAmount = Math.round(Number(data.amount) * 100) / 100;
+    if (!Number.isFinite(paymentAmount) || paymentAmount <= 0) {
+      toast.error('Please enter a valid payment amount greater than $0.00.');
+      return;
+    }
+
+    if (!data.rentForMonth || !availableMonths.some((m) => m.value === data.rentForMonth)) {
+      toast.error('Please select an available rent month.');
+      return;
+    }
+
     if (!achRef.current) {
       console.error('ACH not initialized');
       toast.error('Payment system not initialized');
@@ -265,14 +476,20 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
       const achOptions = getACHOptions(data);
       await tokenize(achRef.current, achOptions, data);
 
-      // Reset form and close modal after success
       setTimeout(() => {
-        form.reset();
+        form.reset({
+          givenName: user?.firstName || '',
+          familyName: user?.lastName || '',
+          buyerEmailAddress: user?.email || '',
+          rentForMonth: '',
+          amount: defaultRentStr,
+          note: '',
+          referenceId: user?.id || '',
+        });
         setPaymentStatus(null);
         onOpenChange(false);
-      }, 2000);
+      }, 1500);
     } catch (error) {
-      // console.error('Payment failed:', error);
       toast.error(error instanceof Error ? error.message : 'Payment failed. Please try again.');
       setPaymentStatus('failure');
     } finally {
@@ -284,10 +501,13 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
     if (!isLoading) {
       onOpenChange(false);
       setTimeout(() => {
+        const nextMonth = availableMonths[0]?.value || '';
         form.reset({
-          givenName: '',
-          familyName: '',
+          givenName: user?.firstName || '',
+          familyName: user?.lastName || '',
           buyerEmailAddress: user?.email || '',
+          rentForMonth: nextMonth,
+          amount: customMonthAmounts[nextMonth] ?? defaultRentStr,
           note: '',
           referenceId: user?.id || '',
         });
@@ -318,10 +538,6 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
     };
 
     if (open) {
-      // const squareSrc = import.meta.env?.PROD
-      //   ? 'https://web.squarecdn.com/v1/square.js'
-      //   : 'https://sandbox.web.squarecdn.com/v1/square.js';
-
       const PROD_HOSTNAMES = [
         'https://www.oktopuse.com',
         'https://oktopuse.com',
@@ -335,14 +551,12 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
 
       if (!document.querySelector('script[src*="square.js"]')) {
         const script = document.createElement('script');
-        // script.src = squareSrc;
         script.src = isProductionDomain
           ? 'https://web.squarecdn.com/v1/square.js'
           : 'https://sandbox.web.squarecdn.com/v1/square.js';
         script.type = 'text/javascript';
         script.onload = initializeSquare;
         script.onerror = () => {
-          // console.error('Failed to load Square SDK');
           toast.error('Failed to load payment system');
           setPaymentStatus('failure');
         };
@@ -351,17 +565,15 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
         initializeSquare();
       }
     }
-
-    return () => {
-      // Cleanup if needed
-    };
-  }, [open]);
+  }, [open, appId, locationId]);
 
   if (!open) return null;
 
+  const noMonthsLeft = availableMonths.length === 0;
+
   return (
-    <div className='fixed inset-0 bg-black/50 bg-opacity-50 flex items-center justify-center z-50'>
-      <div className='bg-white rounded-lg p-6 max-w-md w-full mx-4'>
+    <div className='fixed inset-0 bg-black/50 flex items-center justify-center z-[600] p-4'>
+      <div className='bg-white rounded-lg p-6 max-w-md w-full max-h-[90vh] overflow-y-auto'>
         <div className='flex justify-between items-center mb-4'>
           <h2 className='text-2xl font-bold'>Pay Rent with Bank Account</h2>
           <button
@@ -374,8 +586,25 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
           </button>
         </div>
 
+        {/* Payment Amount Summary */}
+        <div className='mb-4 rounded-lg border border-border bg-muted/40 p-3.5 flex items-center justify-between'>
+          <div>
+            <p className='text-xs font-medium uppercase tracking-wider text-muted-foreground'>
+              Payment Amount
+            </p>
+            {user?.tenantInfo?.rentalAddress && (
+              <p className='text-xs text-muted-foreground mt-0.5 truncate max-w-[200px]'>
+                {user.tenantInfo.rentalAddress}
+              </p>
+            )}
+          </div>
+          <span className='text-xl font-bold tabular-nums text-foreground'>
+            {usdFormatter.format(effectiveAmount)}
+          </span>
+        </div>
+
         {!isInitialized && (
-          <div className='text-sm text-yellow-600 text-center p-2 bg-yellow-50 rounded-md border border-yellow-200'>
+          <div className='mb-4 text-sm text-yellow-600 text-center p-2 bg-yellow-50 rounded-md border border-yellow-200'>
             <div className='flex items-center justify-center'>
               <svg
                 className='animate-spin -ml-1 mr-2 h-4 w-4 text-yellow-600'
@@ -403,28 +632,16 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
 
         {paymentStatus && (
           <div
-            className={`p-4 rounded-md ${
-              paymentStatus === 'success'
-                ? 'bg-green-100 text-green-800 border border-green-200'
-                : 'bg-red-100 text-red-800 border border-red-200'
-            }`}
+            className={`mb-4 p-4 rounded-md ${paymentStatus === 'success'
+              ? 'bg-green-100 text-green-800 border border-green-200'
+              : 'bg-red-100 text-red-800 border border-red-200'
+              }`}
           >
             <div className='flex items-center'>
               {paymentStatus === 'success' ? (
                 <>
-                  <svg
-                    className='w-5 h-5 mr-2 text-green-600'
-                    fill='currentColor'
-                    viewBox='0 0 20 20'
-                  >
-                    <path
-                      fillRule='evenodd'
-                      d='M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z'
-                      clipRule='evenodd'
-                    />
-                  </svg>
-                  {/* <span>Payment successful!</span> */}
-                  <span>Payment is processing!</span>
+                  <CheckCircle2 className='w-5 h-5 mr-2 text-green-600' />
+                  <span>Payment completed and marked as Paid!</span>
                 </>
               ) : (
                 <>
@@ -446,35 +663,161 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
           </div>
         )}
 
+        {noMonthsLeft && (
+          <div className='mb-4 rounded-md border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-800 flex items-start gap-2'>
+            <CheckCircle2 className='h-4 w-4 shrink-0 mt-0.5 text-emerald-600' />
+            <span>
+              {hasInvalidRange
+                ? 'Your lease dates are not configured properly. Please contact your property manager.'
+                : 'All rent months for your lease period have been marked as Paid!'}
+            </span>
+          </div>
+        )}
+
         <Form {...form}>
           <div className='space-y-4'>
+            {/* Month Selection Dropdown */}
             <FormField
               control={form.control}
-              name='givenName'
+              name='rentForMonth'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>First Name *</FormLabel>
-                  <FormControl>
-                    <Input placeholder='Enter first name' disabled {...field} />
-                  </FormControl>
+                  <FormLabel className='flex items-center gap-1.5'>
+                    <Calendar className='h-3.5 w-3.5' />
+                    Rent Month *
+                  </FormLabel>
+                  <Select
+                    onValueChange={handleMonthChange}
+                    value={field.value}
+                    disabled={isLoading || noMonthsLeft}
+                  >
+                    <FormControl>
+                      <SelectTrigger className='w-full'>
+                        <SelectValue
+                          placeholder={
+                            noMonthsLeft
+                              ? 'All lease months paid'
+                              : 'Select month to pay'
+                          }
+                        />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent className='z-[9999] max-h-60'>
+                      {availableMonths.map((opt) => {
+                        const optAmt = Number(customMonthAmounts[opt.value] ?? monthlyRent);
+                        const displayAmt =
+                          Number.isFinite(optAmt) && optAmt > 0 ? optAmt : monthlyRent;
+                        return (
+                          <SelectItem key={opt.value} value={opt.value}>
+                            {opt.label} — {usdFormatter.format(displayAmt)}
+                          </SelectItem>
+                        );
+                      })}
+                    </SelectContent>
+                  </Select>
                   <FormMessage />
                 </FormItem>
               )}
             />
 
+            {/* Editable Dollar Amount for Selected Month */}
             <FormField
               control={form.control}
-              name='familyName'
+              name='amount'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Last Name *</FormLabel>
+                  <div className='flex items-center justify-between'>
+                    <FormLabel>Amount to Pay (USD) *</FormLabel>
+                    {isCustomAmount && (
+                      <button
+                        type='button'
+                        onClick={handleResetAmount}
+                        className='inline-flex items-center gap-1 text-xs text-primary hover:underline'
+                      >
+                        <RotateCcw className='h-3 w-3' />
+                        Reset to {usdFormatter.format(monthlyRent)}
+                      </button>
+                    )}
+                  </div>
                   <FormControl>
-                    <Input placeholder='Enter last name' disabled {...field} />
+                    <div className='relative'>
+                      <span className='pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground'>
+                        $
+                      </span>
+                      <Input
+                        type='number'
+                        step='0.01'
+                        min='0.01'
+                        placeholder={defaultRentStr || '0.00'}
+                        className='pl-7 tabular-nums'
+                        disabled={isLoading || noMonthsLeft}
+                        value={field.value ?? ''}
+                        onChange={(e) => handleAmountChange(e.target.value)}
+                        onBlur={field.onBlur}
+                        name={field.name}
+                        ref={field.ref}
+                      />
+                    </div>
                   </FormControl>
+                  {monthlyRent > 0 && (
+                    <p className='text-[11px] text-muted-foreground'>
+                      Default monthly rent: {usdFormatter.format(monthlyRent)}. You can adjust the
+                      amount for the selected month if needed.
+                    </p>
+                  )}
                   <FormMessage />
                 </FormItem>
               )}
             />
+
+            {paidLeaseMonths.length > 0 && (
+              <div className='rounded-md border border-border/70 bg-muted/20 p-2.5 space-y-1.5'>
+                <p className='text-[11px] font-semibold uppercase tracking-wider text-muted-foreground'>
+                  Paid Months
+                </p>
+                <div className='flex flex-wrap gap-1.5'>
+                  {paidLeaseMonths.map((m) => (
+                    <span
+                      key={m.value}
+                      className='inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-800'
+                    >
+                      <CheckCircle2 className='h-3 w-3' />
+                      {m.label} · Paid
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className='grid grid-cols-2 gap-3'>
+              <FormField
+                control={form.control}
+                name='givenName'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>First Name *</FormLabel>
+                    <FormControl>
+                      <Input placeholder='Enter first name' disabled {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='familyName'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Last Name *</FormLabel>
+                    <FormControl>
+                      <Input placeholder='Enter last name' disabled {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
 
             <FormField
               control={form.control}
@@ -509,12 +852,13 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
               name='note'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Payment Note *</FormLabel>
+                  <FormLabel>Payment Note (Optional)</FormLabel>
                   <FormControl>
                     <Textarea
-                      placeholder='e.g., Rent'
-                      disabled={isLoading || !isInitialized}
+                      placeholder='e.g., Monthly rent payment'
+                      disabled={isLoading || !isInitialized || noMonthsLeft}
                       {...field}
+                      value={field.value ?? ''}
                     />
                   </FormControl>
                   <FormMessage />
@@ -530,7 +874,7 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
             <Button
               type='button'
               onClick={form.handleSubmit(onSubmit)}
-              disabled={isLoading || !isInitialized}
+              disabled={isLoading || !isInitialized || noMonthsLeft || effectiveAmount <= 0}
             >
               {isLoading ? (
                 <span className='flex items-center'>
@@ -540,7 +884,7 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
               ) : (
                 <>
                   <CreditCard className='mr-2 h-4 w-4' />
-                  Confirm Payment
+                  Pay {usdFormatter.format(effectiveAmount)}
                 </>
               )}
             </Button>
