@@ -4,7 +4,7 @@ import {
   AuthTabs,
   LoginForm,
   RegisterForm,
-  SocialLogin,
+  // SocialLogin,
 } from '@/components/auth';
 import { Verification2FA } from '@/components/auth/Verification2FAForm';
 import { ContactForm } from '@/components/auth/ContactForm';
@@ -37,7 +37,7 @@ export const Auth = () => {
         <div className='px-8'>{route === '/contact' && <ContactForm />}</div>
         <div className='px-8'>{route === '/2fa' && <Verification2FA />}</div>
         <div className='px-8'>
-          {route !== '/2fa' && <SocialLogin />}
+          {/* {route !== '/2fa' && <SocialLogin />} */}
           {/* <AuthFooter isLogin={isLogin} navigate={navigate} /> */}
         </div>
       </div>
