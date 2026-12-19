@@ -564,3 +564,38 @@ export const GET_MARKET_STATISTICS = gql`
     }
   }
 `;
+
+export const GENERATE_UTILITY_REPORT_PDF = gql`
+  mutation GenerateUtilityReportPDF(
+    $title: String
+    $payloadJson: String!
+    $clientTimestamp: String
+  ) {
+    generateUtilityReportPDF(
+      title: $title
+      payloadJson: $payloadJson
+      clientTimestamp: $clientTimestamp
+    ) {
+      filename
+      pdfBase64
+      generatedAt
+    }
+  }
+`;
+
+export function downloadBase64Pdf(base64: string, filename: string) {
+  const binaryStr = window.atob(base64);
+  const bytes = new Uint8Array(binaryStr.length);
+  for (let i = 0; i < binaryStr.length; i++) {
+    bytes[i] = binaryStr.charCodeAt(i);
+  }
+  const blob = new Blob([bytes], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename || 'oktopuse-report.pdf';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

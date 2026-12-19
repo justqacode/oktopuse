@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
 import { gql } from '@apollo/client';
-import { useLazyQuery, useQuery } from '@apollo/client/react';
+import { useLazyQuery, useMutation, useQuery } from '@apollo/client/react';
+import { toast } from 'sonner';
 import {
   Dialog,
   DialogClose,
@@ -20,9 +21,11 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { AlertCircle, Code2, Loader2, Lock, Search, X } from 'lucide-react';
+import { AlertCircle, Code2, FileDown, Loader2, Lock, Search, X } from 'lucide-react';
 import { useAuthStore } from '@/auth/authStore';
 import {
+  downloadBase64Pdf,
+  GENERATE_UTILITY_REPORT_PDF,
   GET_MARKET_STATISTICS,
   GET_PROPERTY_RECORDS,
   GET_RENT_ESTIMATE,
@@ -33,6 +36,7 @@ import {
   type UtilityToolId,
   type ValueEstimate,
 } from './utility-queries';
+import type { UtilityResultsState } from './UtilityToolsSection';
 import {
   MarketStatisticsResponseView,
   PropertyRecordsResponseView,
@@ -99,9 +103,17 @@ interface UtilityToolModalProps {
   toolId: UtilityToolId | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  results?: UtilityResultsState;
+  onUpdateResults?: Dispatch<SetStateAction<UtilityResultsState>>;
 }
 
-export function UtilityToolModal({ toolId, open, onOpenChange }: UtilityToolModalProps) {
+export function UtilityToolModal({
+  toolId,
+  open,
+  onOpenChange,
+  results: externalResults,
+  onUpdateResults,
+}: UtilityToolModalProps) {
   const { user } = useAuthStore();
 
   const roles = useMemo(() => {
@@ -181,10 +193,28 @@ export function UtilityToolModal({ toolId, open, onOpenChange }: UtilityToolModa
   const [showRawJson, setShowRawJson] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const [propertyRecordsData, setPropertyRecordsData] = useState<PropertyRecord[] | null>(null);
-  const [rentEstimateData, setRentEstimateData] = useState<RentEstimate | null>(null);
-  const [valueEstimateData, setValueEstimateData] = useState<ValueEstimate | null>(null);
-  const [marketStatsData, setMarketStatsData] = useState<MarketStatistics | null>(null);
+  const [localResults, setLocalResults] = useState<UtilityResultsState>({
+    propertyRecords: null,
+    rentEstimate: null,
+    valueEstimate: null,
+    marketStatistics: null,
+  });
+
+  const activeResults = externalResults ?? localResults;
+  const setResults = onUpdateResults ?? setLocalResults;
+
+  const propertyRecordsData = activeResults.propertyRecords;
+  const rentEstimateData = activeResults.rentEstimate;
+  const valueEstimateData = activeResults.valueEstimate;
+  const marketStatsData = activeResults.marketStatistics;
+
+  const [generatePdf, { loading: generatingPdf }] = useMutation<{
+    generateUtilityReportPDF: {
+      filename: string;
+      pdfBase64: string;
+      generatedAt: string;
+    };
+  }>(GENERATE_UTILITY_REPORT_PDF);
 
   const [fetchPropertyRecords, { loading: loadingRecords, error: recordsError }] = useLazyQuery<{
     getPropertyRecords: PropertyRecord[];
@@ -305,7 +335,10 @@ export function UtilityToolModal({ toolId, open, onOpenChange }: UtilityToolModa
               },
         });
         if (result.data?.getPropertyRecords) {
-          setPropertyRecordsData(result.data.getPropertyRecords);
+          setResults((prev) => ({
+            ...prev,
+            propertyRecords: result.data!.getPropertyRecords,
+          }));
         }
       } else if (toolId === 'rent-estimate') {
         if (!effectiveAddress) {
@@ -322,7 +355,10 @@ export function UtilityToolModal({ toolId, open, onOpenChange }: UtilityToolModa
           },
         });
         if (result.data?.getRentEstimate) {
-          setRentEstimateData(result.data.getRentEstimate);
+          setResults((prev) => ({
+            ...prev,
+            rentEstimate: result.data!.getRentEstimate,
+          }));
         }
       } else if (toolId === 'value-estimate') {
         if (!effectiveAddress) {
@@ -339,7 +375,10 @@ export function UtilityToolModal({ toolId, open, onOpenChange }: UtilityToolModa
           },
         });
         if (result.data?.getValueEstimate) {
-          setValueEstimateData(result.data.getValueEstimate);
+          setResults((prev) => ({
+            ...prev,
+            valueEstimate: result.data!.getValueEstimate,
+          }));
         }
       } else if (toolId === 'market-statistics') {
         if (!effectiveZip) {
@@ -361,13 +400,69 @@ export function UtilityToolModal({ toolId, open, onOpenChange }: UtilityToolModa
           },
         });
         if (result.data?.getMarketStatistics) {
-          setMarketStatsData(result.data.getMarketStatistics);
+          setResults((prev) => ({
+            ...prev,
+            marketStatistics: result.data!.getMarketStatistics,
+          }));
         }
       }
     } catch (err: any) {
       setFormError(err?.message || 'Request failed. Please try again.');
     }
   };
+
+  const handleDownloadPdf = async (includeAll = false) => {
+    const payload: Partial<UtilityResultsState> = includeAll
+      ? activeResults
+      : toolId === 'property-records'
+        ? { propertyRecords: propertyRecordsData }
+        : toolId === 'rent-estimate'
+          ? { rentEstimate: rentEstimateData }
+          : toolId === 'value-estimate'
+            ? { valueEstimate: valueEstimateData }
+            : { marketStatistics: marketStatsData };
+
+    const title = includeAll
+      ? 'Oktopuse Property Intelligence Report'
+      : `Oktopuse - ${meta.title}`;
+
+    try {
+      const clientTimestamp = new Date().toLocaleString('en-US', {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        timeZoneName: 'short',
+      });
+
+      const { data } = await generatePdf({
+        variables: {
+          title,
+          payloadJson: JSON.stringify(payload),
+          clientTimestamp,
+        },
+      });
+
+      const pdfResult = data?.generateUtilityReportPDF;
+      if (pdfResult?.pdfBase64) {
+        downloadBase64Pdf(pdfResult.pdfBase64, pdfResult.filename);
+        toast.success(`${meta.title} PDF downloaded.`);
+      } else {
+        toast.error('Failed to generate PDF.');
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Unable to generate PDF.');
+    }
+  };
+
+  const totalCompletedSections = [
+    Boolean(propertyRecordsData?.length),
+    Boolean(rentEstimateData),
+    Boolean(valueEstimateData),
+    Boolean(marketStatsData),
+  ].filter(Boolean).length;
 
   const displayError = formError || queryError?.message || null;
 
@@ -624,16 +719,51 @@ export function UtilityToolModal({ toolId, open, onOpenChange }: UtilityToolModa
               </Button>
 
               {activeResponse && (
-                <Button
-                  type='button'
-                  variant='outline'
-                  size='sm'
-                  className='gap-1.5 text-xs'
-                  onClick={() => setShowRawJson((prev) => !prev)}
-                >
-                  <Code2 className='h-3.5 w-3.5' />
-                  {showRawJson ? 'Formatted View' : 'View Raw JSON'}
-                </Button>
+                <div className='flex flex-wrap items-center gap-2'>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    disabled={generatingPdf}
+                    className='gap-1.5 text-xs'
+                    onClick={() => handleDownloadPdf(false)}
+                  >
+                    {generatingPdf ? (
+                      <>
+                        <Loader2 className='h-3.5 w-3.5 animate-spin' />
+                        Generating...
+                      </>
+                    ) : (
+                      <>
+                        <FileDown className='h-3.5 w-3.5' />
+                        Download PDF
+                      </>
+                    )}
+                  </Button>
+                  {totalCompletedSections > 1 && (
+                    <Button
+                      type='button'
+                      variant='secondary'
+                      size='sm'
+                      disabled={generatingPdf}
+                      className='gap-1.5 text-xs'
+                      onClick={() => handleDownloadPdf(true)}
+                    >
+                      <FileDown className='h-3.5 w-3.5' />
+                      Download All ({totalCompletedSections})
+                    </Button>
+                  )}
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    className='gap-1.5 text-xs'
+                    onClick={() => setShowRawJson((prev) => !prev)}
+                  >
+                    <Code2 className='h-3.5 w-3.5' />
+                    {showRawJson ? 'Formatted View' : 'View Raw JSON'}
+                  </Button>
+                </div>
               )}
             </div>
           </form>

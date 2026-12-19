@@ -87,16 +87,6 @@ export const Navbar = () => {
                   </NavigationMenuLink>
                 </div>
               </NavigationMenuItem>
-              <NavigationMenuItem>
-                <div>
-                  <NavigationMenuLink
-                    href='/pricing'
-                    className='group inline-flex h-10 w-max items-center justify-center rounded-md bg-transparent px-4 py-2 text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground focus:outline-none cursor-pointer'
-                  >
-                    Pricing
-                  </NavigationMenuLink>
-                </div>
-              </NavigationMenuItem>
             </NavigationMenuList>
           </NavigationMenu>
         </div>
@@ -178,14 +168,6 @@ export const Navbar = () => {
                     onClick={() => setOpen(false)}
                   >
                     Features
-                  </Link>
-
-                  <Link
-                    to='/pricing'
-                    className='text-base font-medium hover:text-primary'
-                    onClick={() => setOpen(false)}
-                  >
-                    Pricing
                   </Link>
 
                   {user ? (

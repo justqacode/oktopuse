@@ -280,12 +280,6 @@ export default function Features() {
             Get Started Free
             <ArrowRight className='h-4 w-4' />
           </Link>
-          <Link
-            to='/pricing'
-            className='w-full sm:w-auto inline-flex justify-center items-center py-2.5 px-6 border border-border hover:bg-accent text-foreground rounded-lg font-medium transition-colors duration-200'
-          >
-            View Pricing
-          </Link>
         </div>
 
         {/* Interactive Role Filter Pills */}

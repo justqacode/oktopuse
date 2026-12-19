@@ -4,6 +4,7 @@ import { Toaster } from 'sonner';
 import { Auth, Home } from './pages';
 import DashboardLayout from './components/layout/dashboard/DashboardLayout';
 import Settings from './pages/dashboard/settings';
+import DashboardPricing from './pages/dashboard/pricing';
 import { ApolloProvider } from '@apollo/client/react';
 import client from './lib/apollo-client';
 import DashboardHome from './pages/dashboard/dashboard-home';
@@ -190,6 +191,14 @@ function SettingsPage() {
   return <Settings />;
 }
 
+function PricingPage() {
+  useSEO({
+    title: 'Pricing',
+    description: 'Compare Oktopuse plans and select the right tier for your properties',
+  });
+  return <DashboardPricing />;
+}
+
 function MessagesPage() {
   useSEO({
     title: 'Messages',
@@ -243,7 +252,7 @@ export default function App() {
             {/* Public Routes */}
             <Route element={<PublicLayout />}>
               <Route path='/' element={<HomePage />} />
-              <Route path='/pricing' element={<HomePage />} />
+              <Route path='/pricing' element={<Navigate to='/dashboard/pricing' replace />} />
               <Route path='/login' element={<LoginPage />} />
               <Route path='/register' element={<RegisterPage />} />
               <Route path='/register/*' element={<RegisterPage />} />
@@ -270,6 +279,7 @@ export default function App() {
                 <Route path='payments' element={<PaymentsPage />} />
                 <Route path='associate-accounts' element={<AssociateAccountPage />} />
                 <Route path='settings' element={<SettingsPage />} />
+                <Route path='pricing' element={<PricingPage />} />
                 <Route path='messages' element={<MessagesPage />} />
 
                 <Route path='admin'>
