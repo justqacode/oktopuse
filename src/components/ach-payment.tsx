@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { z } from 'zod';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Calendar, CheckCircle2, CreditCard, RotateCcw } from 'lucide-react';
+import { AlertTriangle, Calendar, CheckCircle2, CreditCard } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -139,6 +139,48 @@ const usdFormatter = new Intl.NumberFormat('en-US', {
   currency: 'USD',
 });
 
+const LATE_FEE_RATE = 0.07; // 7% late fee
+const LATE_FEE_GRACE_DAYS = 6; // Applies when at least 6 days past the 1st (i.e. 7th day or later)
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const OTHER_PAYMENT_OPTION = 'OTHER';
+
+function getDaysPastMonthStart(
+  monthKey?: string | null,
+  referenceDate: Date = new Date(),
+): number {
+  const parsed = parseYearMonth(monthKey);
+  if (!parsed) return 0;
+  const dueUtc = Date.UTC(parsed.year, parsed.month, 1);
+  const todayUtc = Date.UTC(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate(),
+  );
+  return Math.floor((todayUtc - dueUtc) / MS_PER_DAY);
+}
+
+interface MonthPaymentBreakdown {
+  baseRent: number;
+  daysPastDue: number;
+  isLate: boolean;
+  lateFee: number;
+  allowableAmount: number;
+}
+
+function getMonthPaymentBreakdown(
+  monthKey: string | null | undefined,
+  baseRent: number,
+  referenceDate: Date = new Date(),
+): MonthPaymentBreakdown {
+  const safeBase =
+    Number.isFinite(baseRent) && baseRent > 0 ? Math.round(baseRent * 100) / 100 : 0;
+  const daysPastDue = getDaysPastMonthStart(monthKey, referenceDate);
+  const isLate = Boolean(monthKey) && daysPastDue >= LATE_FEE_GRACE_DAYS;
+  const lateFee = isLate ? Math.round(safeBase * LATE_FEE_RATE * 100) / 100 : 0;
+  const allowableAmount = Math.round((safeBase + lateFee) * 100) / 100;
+  return { baseRent: safeBase, daysPastDue, isLate, lateFee, allowableAmount };
+}
+
 function parseYearMonth(raw?: string | null): { year: number; month: number } | null {
   if (!raw) return null;
   const trimmed = String(raw).trim();
@@ -213,7 +255,7 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
   const [isInitialized, setIsInitialized] = useState(false);
   const [paymentStatus, setPaymentStatus] = useState<'success' | 'failure' | null>(null);
   const [locallyPaidMonths, setLocallyPaidMonths] = useState<string[]>([]);
-  const [customMonthAmounts, setCustomMonthAmounts] = useState<Record<string, string>>({});
+  const [otherAmount, setOtherAmount] = useState('');
   const { user } = useAuthStore();
 
   const [achMutation] = useMutation<ACHPaymentProp>(ACH_PAYMENT_MUTATION);
@@ -266,7 +308,11 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
     [allLeaseMonths, paidMonthsSet],
   );
 
-  const defaultRentStr = monthlyRent > 0 ? monthlyRent.toFixed(2) : '';
+  const getDefaultAmountStrForMonth = (monthKey?: string | null) => {
+    if (!monthKey || monthKey === OTHER_PAYMENT_OPTION) return '';
+    const { allowableAmount } = getMonthPaymentBreakdown(monthKey, monthlyRent);
+    return allowableAmount > 0 ? allowableAmount.toFixed(2) : '';
+  };
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
@@ -275,7 +321,7 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
       familyName: user?.lastName || '',
       buyerEmailAddress: user?.email || '',
       rentForMonth: '',
-      amount: defaultRentStr,
+      amount: '',
       note: '',
       referenceId: user?.id || '',
     },
@@ -283,18 +329,25 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
 
   const watchedMonth = useWatch({ control: form.control, name: 'rentForMonth' });
   const watchedAmount = useWatch({ control: form.control, name: 'amount' });
+  const isOtherSelected = watchedMonth === OTHER_PAYMENT_OPTION;
+
+  const selectedBreakdown = useMemo(
+    () =>
+      isOtherSelected
+        ? { baseRent: 0, daysPastDue: 0, isLate: false, lateFee: 0, allowableAmount: 0 }
+        : getMonthPaymentBreakdown(watchedMonth, monthlyRent),
+    [watchedMonth, monthlyRent, isOtherSelected],
+  );
 
   const effectiveAmount = useMemo(() => {
+    if (!isOtherSelected) {
+      return selectedBreakdown.allowableAmount;
+    }
     const parsed = parseFloat(String(watchedAmount ?? '').trim());
     return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 100) / 100 : 0;
-  }, [watchedAmount]);
+  }, [isOtherSelected, selectedBreakdown.allowableAmount, watchedAmount]);
 
-  const isCustomAmount =
-    monthlyRent > 0 &&
-    effectiveAmount > 0 &&
-    Math.abs(effectiveAmount - monthlyRent) > 0.001;
-
-  // Sync user defaults and ensure a valid unpaid month is selected
+  // Sync user defaults and ensure a valid unpaid month (or Other) is selected
   useEffect(() => {
     if (!open) return;
     form.setValue('givenName', user?.firstName || '');
@@ -303,44 +356,46 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
     form.setValue('referenceId', user?.id || '');
 
     const currentSelection = form.getValues('rentForMonth');
-    const isStillAvailable = availableMonths.some((m) => m.value === currentSelection);
-    const nextMonth = isStillAvailable ? currentSelection : availableMonths[0]?.value || '';
-    if (!isStillAvailable) {
-      form.setValue('rentForMonth', nextMonth, {
-        shouldValidate: false,
-      });
-    }
-    if (!form.getValues('amount') && defaultRentStr) {
-      form.setValue('amount', customMonthAmounts[nextMonth] ?? defaultRentStr, {
-        shouldValidate: false,
-      });
-    }
-  }, [open, user, availableMonths, form, defaultRentStr, customMonthAmounts]);
+    const isStillValid =
+      currentSelection === OTHER_PAYMENT_OPTION ||
+      availableMonths.some((m) => m.value === currentSelection);
+    const nextOption = isStillValid
+      ? currentSelection
+      : availableMonths[0]?.value || OTHER_PAYMENT_OPTION;
 
-  const handleMonthChange = (nextMonth: string) => {
-    form.setValue('rentForMonth', nextMonth, { shouldValidate: true });
-    form.setValue('amount', customMonthAmounts[nextMonth] ?? defaultRentStr, {
-      shouldValidate: true,
-    });
+    if (!isStillValid) {
+      form.setValue('rentForMonth', nextOption, {
+        shouldValidate: false,
+      });
+      const nextAmt =
+        nextOption === OTHER_PAYMENT_OPTION
+          ? otherAmount
+          : getDefaultAmountStrForMonth(nextOption);
+      form.setValue('amount', nextAmt, {
+        shouldValidate: false,
+      });
+    } else if (nextOption !== OTHER_PAYMENT_OPTION) {
+      const expectedAmt = getDefaultAmountStrForMonth(nextOption);
+      if (form.getValues('amount') !== expectedAmt) {
+        form.setValue('amount', expectedAmt, { shouldValidate: false });
+      }
+    }
+  }, [open, user, availableMonths, form, monthlyRent, otherAmount]);
+
+  const handleMonthChange = (nextOption: string) => {
+    form.setValue('rentForMonth', nextOption, { shouldValidate: true });
+    if (nextOption === OTHER_PAYMENT_OPTION) {
+      form.setValue('amount', otherAmount, { shouldValidate: false });
+    } else {
+      form.setValue('amount', getDefaultAmountStrForMonth(nextOption), {
+        shouldValidate: true,
+      });
+    }
   };
 
-  const handleAmountChange = (value: string) => {
+  const handleOtherAmountChange = (value: string) => {
+    setOtherAmount(value);
     form.setValue('amount', value, { shouldValidate: true });
-    if (watchedMonth) {
-      setCustomMonthAmounts((prev) => ({ ...prev, [watchedMonth]: value }));
-    }
-  };
-
-  const handleResetAmount = () => {
-    if (!defaultRentStr) return;
-    form.setValue('amount', defaultRentStr, { shouldValidate: true });
-    if (watchedMonth) {
-      setCustomMonthAmounts((prev) => {
-        const next = { ...prev };
-        delete next[watchedMonth];
-        return next;
-      });
-    }
   };
 
   const initializeACH = async (payments: any): Promise<any> => {
@@ -354,10 +409,23 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
   };
 
   const createPayment = async (token: string, formData: FormValues): Promise<any> => {
-    const selectedOption = availableMonths.find((m) => m.value === formData.rentForMonth);
+    const isOther = formData.rentForMonth === OTHER_PAYMENT_OPTION;
+    const selectedOption = isOther
+      ? null
+      : availableMonths.find((m) => m.value === formData.rentForMonth);
     const monthLabel = selectedOption?.label || formData.rentForMonth;
-    const paymentNote = formData.note?.trim() || `Rent for ${monthLabel}`;
-    const paymentAmount = Math.round(Number(formData.amount) * 100) / 100;
+    const breakdown = isOther
+      ? null
+      : getMonthPaymentBreakdown(formData.rentForMonth, monthlyRent);
+    const defaultNote = isOther
+      ? 'Other payment'
+      : breakdown?.isLate && breakdown.lateFee > 0
+        ? `Rent for ${monthLabel} (includes 7% late fee of ${usdFormatter.format(breakdown.lateFee)})`
+        : `Rent for ${monthLabel}`;
+    const paymentNote = formData.note?.trim() || defaultNote;
+    const paymentAmount = isOther
+      ? Math.round(Number(formData.amount) * 100) / 100
+      : breakdown?.allowableAmount || 0;
 
     const { data: paymentResponse } = await achMutation({
       variables: {
@@ -368,7 +436,7 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
         note: paymentNote,
         referenceId: formData.referenceId,
         amountMoney: paymentAmount.toFixed(2),
-        rentForMonth: formData.rentForMonth,
+        rentForMonth: isOther ? null : formData.rentForMonth,
       },
     });
 
@@ -379,13 +447,18 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
     }
 
     toast.success(
-      paymentResponse.initiateSqrPayment.message || `${monthLabel} rent marked as Paid!`,
+      paymentResponse.initiateSqrPayment.message ||
+        (isOther ? 'Payment completed successfully!' : `${monthLabel} rent marked as Paid!`),
     );
 
-    // Immediately remove paid month from dropdown and refresh rent history
-    setLocallyPaidMonths((prev) =>
-      prev.includes(formData.rentForMonth) ? prev : [...prev, formData.rentForMonth],
-    );
+    if (isOther) {
+      setOtherAmount('');
+    } else {
+      // Immediately remove paid month from dropdown and refresh rent history
+      setLocallyPaidMonths((prev) =>
+        prev.includes(formData.rentForMonth) ? prev : [...prev, formData.rentForMonth],
+      );
+    }
     usePaymentStore.getState().triggerRefetch();
     refetchPaidMonths().catch(() => { });
 
@@ -440,7 +513,10 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
   const getACHOptions = (data: FormValues): ACHOptions => {
     const billingContact = getBillingContact(data);
     const accountHolderName = `${billingContact.givenName} ${billingContact.familyName}`;
-    const paymentAmount = Math.round(Number(data.amount) * 100) / 100;
+    const isOther = data.rentForMonth === OTHER_PAYMENT_OPTION;
+    const paymentAmount = isOther
+      ? Math.round(Number(data.amount) * 100) / 100
+      : getMonthPaymentBreakdown(data.rentForMonth, monthlyRent).allowableAmount;
 
     return {
       accountHolderName,
@@ -451,14 +527,19 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
   };
 
   const onSubmit = async (data: FormValues) => {
-    const paymentAmount = Math.round(Number(data.amount) * 100) / 100;
-    if (!Number.isFinite(paymentAmount) || paymentAmount <= 0) {
-      toast.error('Please enter a valid payment amount greater than $0.00.');
+    const isOther = data.rentForMonth === OTHER_PAYMENT_OPTION;
+    const isValidSelection =
+      isOther || availableMonths.some((m) => m.value === data.rentForMonth);
+    if (!data.rentForMonth || !isValidSelection) {
+      toast.error('Please select an available payment option.');
       return;
     }
 
-    if (!data.rentForMonth || !availableMonths.some((m) => m.value === data.rentForMonth)) {
-      toast.error('Please select an available rent month.');
+    const paymentAmount = isOther
+      ? Math.round(Number(data.amount) * 100) / 100
+      : getMonthPaymentBreakdown(data.rentForMonth, monthlyRent).allowableAmount;
+    if (!Number.isFinite(paymentAmount) || paymentAmount <= 0) {
+      toast.error('Please enter a valid payment amount greater than $0.00.');
       return;
     }
 
@@ -482,7 +563,7 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
           familyName: user?.lastName || '',
           buyerEmailAddress: user?.email || '',
           rentForMonth: '',
-          amount: defaultRentStr,
+          amount: '',
           note: '',
           referenceId: user?.id || '',
         });
@@ -501,13 +582,16 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
     if (!isLoading) {
       onOpenChange(false);
       setTimeout(() => {
-        const nextMonth = availableMonths[0]?.value || '';
+        const nextOption = availableMonths[0]?.value || OTHER_PAYMENT_OPTION;
         form.reset({
           givenName: user?.firstName || '',
           familyName: user?.lastName || '',
           buyerEmailAddress: user?.email || '',
-          rentForMonth: nextMonth,
-          amount: customMonthAmounts[nextMonth] ?? defaultRentStr,
+          rentForMonth: nextOption,
+          amount:
+            nextOption === OTHER_PAYMENT_OPTION
+              ? otherAmount
+              : getDefaultAmountStrForMonth(nextOption),
           note: '',
           referenceId: user?.id || '',
         });
@@ -587,20 +671,47 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
         </div>
 
         {/* Payment Amount Summary */}
-        <div className='mb-4 rounded-lg border border-border bg-muted/40 p-3.5 flex items-center justify-between'>
-          <div>
-            <p className='text-xs font-medium uppercase tracking-wider text-muted-foreground'>
-              Payment Amount
-            </p>
-            {user?.tenantInfo?.rentalAddress && (
-              <p className='text-xs text-muted-foreground mt-0.5 truncate max-w-[200px]'>
-                {user.tenantInfo.rentalAddress}
+        <div className='mb-4 rounded-lg border border-border bg-muted/40 p-3.5 space-y-2.5'>
+          <div className='flex items-center justify-between'>
+            <div>
+              <p className='text-xs font-medium uppercase tracking-wider text-muted-foreground'>
+                Payment Amount
               </p>
-            )}
+              {user?.tenantInfo?.rentalAddress && (
+                <p className='text-xs text-muted-foreground mt-0.5 truncate max-w-[200px]'>
+                  {user.tenantInfo.rentalAddress}
+                </p>
+              )}
+            </div>
+            <span className='text-xl font-bold tabular-nums text-foreground'>
+              {usdFormatter.format(effectiveAmount)}
+            </span>
           </div>
-          <span className='text-xl font-bold tabular-nums text-foreground'>
-            {usdFormatter.format(effectiveAmount)}
-          </span>
+
+          {selectedBreakdown.isLate && monthlyRent > 0 && (
+            <div className='rounded-md border border-amber-300/80 bg-amber-50 px-3 py-2 text-xs text-amber-900 space-y-1'>
+              <div className='flex items-center gap-1.5 font-semibold'>
+                <AlertTriangle className='h-3.5 w-3.5 shrink-0 text-amber-600' />
+                <span>7% Late Fee Applied ({selectedBreakdown.daysPastDue} days past due)</span>
+              </div>
+              <div className='flex justify-between text-[11px]'>
+                <span>Base Monthly Rent</span>
+                <span className='tabular-nums'>{usdFormatter.format(selectedBreakdown.baseRent)}</span>
+              </div>
+              <div className='flex justify-between text-[11px]'>
+                <span>Late Fee (7%)</span>
+                <span className='tabular-nums font-medium'>
+                  +{usdFormatter.format(selectedBreakdown.lateFee)}
+                </span>
+              </div>
+              <div className='flex justify-between text-[11px] font-semibold border-t border-amber-200 pt-1'>
+                <span>Allowable Payment</span>
+                <span className='tabular-nums'>
+                  {usdFormatter.format(selectedBreakdown.allowableAmount)}
+                </span>
+              </div>
+            </div>
+          )}
         </div>
 
         {!isInitialized && (
@@ -668,8 +779,8 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
             <CheckCircle2 className='h-4 w-4 shrink-0 mt-0.5 text-emerald-600' />
             <span>
               {hasInvalidRange
-                ? 'Your lease dates are not configured properly. Please contact your property manager.'
-                : 'All rent months for your lease period have been marked as Paid!'}
+                ? 'Your lease dates are not configured properly. You can still select Other to submit a custom payment.'
+                : 'All rent months for your lease period have been marked as Paid! You can still select Other to submit a custom payment.'}
             </span>
           </div>
         )}
@@ -689,30 +800,24 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
                   <Select
                     onValueChange={handleMonthChange}
                     value={field.value}
-                    disabled={isLoading || noMonthsLeft}
+                    disabled={isLoading}
                   >
                     <FormControl>
                       <SelectTrigger className='w-full'>
-                        <SelectValue
-                          placeholder={
-                            noMonthsLeft
-                              ? 'All lease months paid'
-                              : 'Select month to pay'
-                          }
-                        />
+                        <SelectValue placeholder='Select month to pay' />
                       </SelectTrigger>
                     </FormControl>
                     <SelectContent className='z-[9999] max-h-60'>
                       {availableMonths.map((opt) => {
-                        const optAmt = Number(customMonthAmounts[opt.value] ?? monthlyRent);
-                        const displayAmt =
-                          Number.isFinite(optAmt) && optAmt > 0 ? optAmt : monthlyRent;
+                        const optBreakdown = getMonthPaymentBreakdown(opt.value, monthlyRent);
                         return (
                           <SelectItem key={opt.value} value={opt.value}>
-                            {opt.label} — {usdFormatter.format(displayAmt)}
+                            {opt.label} — {usdFormatter.format(optBreakdown.allowableAmount)}
+                            {optBreakdown.isLate && monthlyRent > 0 ? ' (incl. 7% late fee)' : ''}
                           </SelectItem>
                         );
                       })}
+                      <SelectItem value={OTHER_PAYMENT_OPTION}>Other</SelectItem>
                     </SelectContent>
                   </Select>
                   <FormMessage />
@@ -720,55 +825,42 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
               )}
             />
 
-            {/* Editable Dollar Amount for Selected Month */}
-            <FormField
-              control={form.control}
-              name='amount'
-              render={({ field }) => (
-                <FormItem>
-                  <div className='flex items-center justify-between'>
+            {/* Editable Dollar Amount — only shown when "Other" is selected */}
+            {isOtherSelected && (
+              <FormField
+                control={form.control}
+                name='amount'
+                render={({ field }) => (
+                  <FormItem>
                     <FormLabel>Amount to Pay (USD) *</FormLabel>
-                    {isCustomAmount && (
-                      <button
-                        type='button'
-                        onClick={handleResetAmount}
-                        className='inline-flex items-center gap-1 text-xs text-primary hover:underline'
-                      >
-                        <RotateCcw className='h-3 w-3' />
-                        Reset to {usdFormatter.format(monthlyRent)}
-                      </button>
-                    )}
-                  </div>
-                  <FormControl>
-                    <div className='relative'>
-                      <span className='pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground'>
-                        $
-                      </span>
-                      <Input
-                        type='number'
-                        step='0.01'
-                        min='0.01'
-                        placeholder={defaultRentStr || '0.00'}
-                        className='pl-7 tabular-nums'
-                        disabled={isLoading || noMonthsLeft}
-                        value={field.value ?? ''}
-                        onChange={(e) => handleAmountChange(e.target.value)}
-                        onBlur={field.onBlur}
-                        name={field.name}
-                        ref={field.ref}
-                      />
-                    </div>
-                  </FormControl>
-                  {monthlyRent > 0 && (
+                    <FormControl>
+                      <div className='relative'>
+                        <span className='pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground'>
+                          $
+                        </span>
+                        <Input
+                          type='number'
+                          step='0.01'
+                          min='0.01'
+                          placeholder='0.00'
+                          className='pl-7 tabular-nums'
+                          disabled={isLoading}
+                          value={field.value ?? ''}
+                          onChange={(e) => handleOtherAmountChange(e.target.value)}
+                          onBlur={field.onBlur}
+                          name={field.name}
+                          ref={field.ref}
+                        />
+                      </div>
+                    </FormControl>
                     <p className='text-[11px] text-muted-foreground'>
-                      Default monthly rent: {usdFormatter.format(monthlyRent)}. You can adjust the
-                      amount for the selected month if needed.
+                      Enter the custom dollar amount you would like to pay.
                     </p>
-                  )}
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            )}
 
             {paidLeaseMonths.length > 0 && (
               <div className='rounded-md border border-border/70 bg-muted/20 p-2.5 space-y-1.5'>
@@ -856,7 +948,7 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
                   <FormControl>
                     <Textarea
                       placeholder='e.g., Monthly rent payment'
-                      disabled={isLoading || !isInitialized || noMonthsLeft}
+                      disabled={isLoading || !isInitialized}
                       {...field}
                       value={field.value ?? ''}
                     />
@@ -874,7 +966,7 @@ export function AchPayment({ open, onOpenChange }: SquarePaymentModalProps) {
             <Button
               type='button'
               onClick={form.handleSubmit(onSubmit)}
-              disabled={isLoading || !isInitialized || noMonthsLeft || effectiveAmount <= 0}
+              disabled={isLoading || !isInitialized || effectiveAmount <= 0}
             >
               {isLoading ? (
                 <span className='flex items-center'>
