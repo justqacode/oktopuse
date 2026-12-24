@@ -834,6 +834,52 @@ export const paymentHistoryManagerColumn: ColumnDef<PaymentHistoryManager>[] = [
 ];
 
 // export const usersAdminColumn: ColumnDef<UserAdmin>[] = [
+const formatLastLogin = (value?: string | number | null): { text: string; title?: string } => {
+  if (value == null || value === '') return { text: 'Never' };
+  const date =
+    typeof value === 'number' || /^\d+$/.test(String(value).trim())
+      ? new Date(Number(value))
+      : new Date(String(value));
+  if (Number.isNaN(date.getTime())) return { text: 'Never' };
+
+  const diffMs = Date.now() - date.getTime();
+  const fullTitle = date.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+
+  if (diffMs < 0) {
+    return {
+      text: date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+      title: fullTitle,
+    };
+  }
+
+  const diffMins = Math.floor(diffMs / 60000);
+  if (diffMins < 1) return { text: 'Just now', title: fullTitle };
+  if (diffMins < 60) {
+    return { text: `${diffMins} min${diffMins === 1 ? '' : 's'} ago`, title: fullTitle };
+  }
+
+  const diffHours = Math.floor(diffMins / 60);
+  if (diffHours < 24) {
+    return { text: `${diffHours} hr${diffHours === 1 ? '' : 's'} ago`, title: fullTitle };
+  }
+
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 30) {
+    return { text: `${diffDays} day${diffDays === 1 ? '' : 's'} ago`, title: fullTitle };
+  }
+
+  return {
+    text: date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+    title: fullTitle,
+  };
+};
+
 export const usersAdminColumn = (
   onStatusUpdate: (maintenanceId: string, newStatus: string) => void,
   viewItem: (maintenanceId: {}) => void,
@@ -897,11 +943,11 @@ export const usersAdminColumn = (
               {' '}
               {formatDate(row.original.createdAt)}
             </span>
-            <span className='text-muted-foreground truncate text-xs'>
-              {/* Last login: {formatDate(row.original.createdAt) - formatDate(row.original.updatedAt)} */}
-              Last login:{' '}
-              {formatDate((row.original.updatedAt || 0) - (row.original.createdAt || 0))?.day} days
-              ago
+            <span
+              className='text-muted-foreground truncate text-xs'
+              title={formatLastLogin(row.original.lastLogin).title}
+            >
+              Last login: {formatLastLogin(row.original.lastLogin).text}
             </span>
           </div>
         </Button>
@@ -1057,11 +1103,11 @@ export const usersTableColumnLandlord = (
               {' '}
               {formatDate(row.original.createdAt)}
             </span>
-            <span className='text-muted-foreground truncate text-xs'>
-              {/* Last login: {formatDate(row.original.createdAt) - formatDate(row.original.updatedAt)} */}
-              Last login:{' '}
-              {formatDate((row.original.updatedAt || 0) - (row.original.createdAt || 0))?.day} days
-              ago
+            <span
+              className='text-muted-foreground truncate text-xs'
+              title={formatLastLogin(row.original.lastLogin).title}
+            >
+              Last login: {formatLastLogin(row.original.lastLogin).text}
             </span>
           </div>
         </Button>
@@ -1184,11 +1230,11 @@ export const usersTableColumnTenant: ColumnDef<any>[] = [
             {' '}
             {formatDate(row.original.createdAt)}
           </span>
-          <span className='text-muted-foreground truncate text-xs'>
-            {/* Last login: {formatDate(row.original.createdAt) - formatDate(row.original.updatedAt)} */}
-            Last login:{' '}
-            {formatDate((row.original.updatedAt || 0) - (row.original.createdAt || 0))?.day} days
-            ago
+          <span
+            className='text-muted-foreground truncate text-xs'
+            title={formatLastLogin(row.original.lastLogin).title}
+          >
+            Last login: {formatLastLogin(row.original.lastLogin).text}
           </span>
         </div>
       </Button>

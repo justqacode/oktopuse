@@ -19,6 +19,7 @@ const GET_ALL_TENANTS_MANAGER = gql`
       oktoID
       createdAt
       updatedAt
+      lastLogin
       id
     }
   }

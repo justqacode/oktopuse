@@ -33,6 +33,7 @@ const GET_ALL_USERS_ADMIN = gql`
       notificationPreferences
       createdAt
       updatedAt
+      lastLogin
     }
   }
 `;

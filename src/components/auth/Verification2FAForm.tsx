@@ -12,7 +12,8 @@ import {
 } from '@/components/ui/form';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Check, Copy } from 'lucide-react';
 import type { Control, UseFormSetValue } from 'react-hook-form';
 import { gql } from '@apollo/client';
 import { useAuthStore } from '@/auth/authStore';
@@ -136,13 +137,27 @@ const VerificationCodeInput = ({
   control,
   setValue,
   name,
+  initialCode,
 }: {
   control: Control<VerifyFormValues>;
   setValue: UseFormSetValue<VerifyFormValues>;
   name: 'verificationCode';
+  initialCode?: string;
 }) => {
   const [values, setValues] = useState(Array(CODE_LENGTH).fill(''));
   const inputsRef = useRef<(HTMLInputElement | null)[]>([]);
+
+  useEffect(() => {
+    if (!initialCode) return;
+    const cleaned = initialCode.replace(/[^a-zA-Z0-9]/g, '').slice(0, CODE_LENGTH);
+    if (!cleaned) return;
+    const nextValues = Array(CODE_LENGTH).fill('');
+    for (let i = 0; i < cleaned.length; i++) {
+      nextValues[i] = cleaned[i];
+    }
+    setValues(nextValues);
+    setValue(name, nextValues.join(''), { shouldValidate: true });
+  }, [initialCode, name, setValue]);
 
   const handleChange = (value: string, index: number) => {
     if (!/^[a-zA-Z0-9]?$/.test(value)) return;
@@ -289,6 +304,11 @@ const formatTime = (seconds: number) => {
 
 export const Verification2FA = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const urlCode = (searchParams.get('code') || '')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .slice(0, CODE_LENGTH);
+  const [copiedCode, setCopiedCode] = useState(false);
   const { user, mfaLogin, isLoading: mfaLoading } = useAuthStore();
   const [resendVerifyMutation] = useMutation<ResendVerifyAccountProps>(RESEND_VERIFY_MUTATION);
 
@@ -394,8 +414,65 @@ export const Verification2FA = () => {
     }
   }, [user]);
 
+  const handleCopyUrlCode = async (codeToCopy: string) => {
+    if (!codeToCopy) return;
+    try {
+      await navigator.clipboard.writeText(codeToCopy);
+      setCopiedCode(true);
+      toast.success('Verification code copied to clipboard!');
+      setTimeout(() => setCopiedCode(false), 2500);
+    } catch {
+      toast.error('Unable to copy automatically. Please select and copy the code.');
+    }
+  };
+
+  useEffect(() => {
+    if (!urlCode) return;
+    navigator.clipboard
+      ?.writeText(urlCode)
+      .then(() => {
+        setCopiedCode(true);
+        toast.success('Verification code copied to clipboard!');
+        setTimeout(() => setCopiedCode(false), 2500);
+      })
+      .catch(() => {
+        // Browser may require explicit user click to access clipboard; Copy button below handles it
+      });
+  }, [urlCode]);
+
   return (
     <div className='max-w-md mx-auto p-6'>
+      {urlCode && (
+        <div className='mb-5 rounded-lg border border-blue-200 bg-blue-50/70 p-3.5 flex items-center justify-between gap-3'>
+          <div>
+            <p className='text-[11px] font-semibold uppercase tracking-wider text-blue-700'>
+              Email Verification Code
+            </p>
+            <p className='font-mono text-lg font-bold tracking-widest text-slate-900 select-all'>
+              {urlCode}
+            </p>
+          </div>
+          <Button
+            type='button'
+            size='sm'
+            variant='outline'
+            onClick={() => handleCopyUrlCode(urlCode)}
+            className='shrink-0 gap-1.5 bg-white'
+          >
+            {copiedCode ? (
+              <>
+                <Check className='h-3.5 w-3.5 text-emerald-600' />
+                Copied
+              </>
+            ) : (
+              <>
+                <Copy className='h-3.5 w-3.5' />
+                Copy Code
+              </>
+            )}
+          </Button>
+        </div>
+      )}
       <Form {...veriForm}>
         <form onSubmit={veriForm.handleSubmit(onSubmit)} className='space-y-6'>
           <FormField
@@ -408,6 +485,7 @@ export const Verification2FA = () => {
                     control={veriForm.control}
                     setValue={veriForm.setValue}
                     name='verificationCode'
+                    initialCode={urlCode}
                   />
                 </FormControl>
                 <FormMessage />
