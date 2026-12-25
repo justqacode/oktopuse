@@ -19,7 +19,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
-import { Check, Eye, FileText, Image as ImageIcon, LogIn, MoreHorizontal } from 'lucide-react';
+import { Check, ExternalLink, Eye, FileText, Image as ImageIcon, LogIn, MoreHorizontal } from 'lucide-react';
 import { getStatusIcon } from './maintenance-requests-manager';
 import formatDate from '@/utils/format-date';
 
@@ -778,58 +778,101 @@ export const paymentHistoryManagerColumn: ColumnDef<PaymentHistoryManager>[] = [
     accessorKey: 'paymentRef',
     header: 'Payment Ref',
     cell: ({ row }) => (
-      <Button variant='link' className='text-muted-foreground w-fit px-0 text-left'>
-        {row.original.paymentRef}
-      </Button>
+      <div
+        className='max-w-[165px] whitespace-normal break-all font-mono text-xs font-medium text-foreground leading-snug'
+        title={row.original.paymentRef}
+      >
+        {row.original.paymentRef || 'N/A'}
+      </div>
     ),
   },
   {
     accessorKey: 'date',
     header: 'Date',
     cell: ({ row }) => (
-      <div className='text-muted-foreground w-fit text-left'>{row.original.date}</div>
+      <div className='whitespace-nowrap text-sm text-muted-foreground'>{row.original.date}</div>
     ),
   },
   {
     accessorKey: 'amountReceived',
     header: 'Amount Received',
     cell: ({ row }) => (
-      <Button variant='ghost' className='text-muted-foreground w-fit px-0 text-left'>
+      <div className='whitespace-nowrap text-sm font-semibold tabular-nums text-foreground'>
         {row.original.amountReceived}
-      </Button>
+      </div>
     ),
   },
   {
     accessorKey: 'note',
     header: 'Note',
     cell: ({ row }) => (
-      <Button variant='ghost' className='text-muted-foreground w-fit px-0 text-left'>
-        {row.original.note}
-      </Button>
+      <div className='min-w-[180px] max-w-[280px] whitespace-normal break-words text-sm text-muted-foreground leading-snug'>
+        {row.original.note || 'N/A'}
+      </div>
     ),
   },
   {
     accessorKey: 'status',
     header: 'Status',
-    cell: ({ row }) => (
-      <Badge variant='outline' className='text-muted-foreground px-1.5'>
-        {row.original.status === 'paid' ? (
-          <IconCircleCheckFilled className='fill-green-500 dark:fill-green-400' />
-        ) : (
-          <IconLoader />
-        )}
-        {capitalizeFirstLetter(row.original.status)}
-      </Badge>
-    ),
+    cell: ({ row }) => {
+      const normalized = String(row.original.status || 'pending').toLowerCase();
+      const isSuccess = normalized === 'paid' || normalized === 'completed';
+      const isFailed = normalized === 'failed';
+      return (
+        <Badge variant='outline' className='whitespace-nowrap text-muted-foreground px-2 py-0.5 gap-1'>
+          {isSuccess ? (
+            <IconCircleCheckFilled className='size-3.5 fill-green-500 dark:fill-green-400' />
+          ) : isFailed ? (
+            <IconCircleXFilled className='size-3.5 fill-red-500 dark:fill-red-400' />
+          ) : (
+            <IconLoader className='size-3.5' />
+          )}
+          {capitalizeFirstLetter(normalized)}
+        </Badge>
+      );
+    },
   },
   {
     accessorKey: 'docLink',
     header: 'Doc',
-    cell: ({ row }) => (
-      <Button variant='ghost' className='text-muted-foreground w-fit px-0 text-left'>
-        {row.original.docLink}
-      </Button>
-    ),
+    cell: ({ row }) => {
+      const raw = row.original.docLink;
+      const links = (Array.isArray(raw) ? raw : raw ? [raw] : [])
+        .map((u) => String(u || '').trim())
+        .filter((u) => Boolean(u) && u.toLowerCase() !== 'n/a');
+
+      if (links.length === 0) {
+        return <span className='text-xs text-muted-foreground'>—</span>;
+      }
+
+      return (
+        <div className='flex flex-wrap items-center gap-1.5 max-w-[170px]'>
+          {links.map((url, idx) => {
+            const isPdf = /\.pdf(\?|$)/i.test(url);
+            const label =
+              links.length === 1
+                ? isPdf
+                  ? 'View PDF'
+                  : 'View Doc'
+                : `${isPdf ? 'PDF' : 'Doc'} ${idx + 1}`;
+            return (
+              <a
+                key={`${url}-${idx}`}
+                href={url}
+                target='_blank'
+                rel='noopener noreferrer'
+                title={url}
+                className='inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 px-2.5 py-1 text-xs font-medium text-primary hover:bg-accent hover:text-primary transition-colors whitespace-nowrap'
+              >
+                <FileText className='h-3.5 w-3.5 shrink-0' />
+                <span>{label}</span>
+                <ExternalLink className='h-3 w-3 shrink-0 opacity-70' />
+              </a>
+            );
+          })}
+        </div>
+      );
+    },
   },
 ];
 

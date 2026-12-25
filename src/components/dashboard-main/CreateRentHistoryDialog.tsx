@@ -1,3 +1,4 @@
+import { useEffect, useMemo } from 'react';
 import { useForm, useFieldArray, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -39,9 +40,102 @@ const GET_RECIPIENTS = gql`
       firstName
       lastName
       role
+      tenantInfo {
+        propertyId
+        rentalAddress
+        rentalCity
+        rentalState
+        rentalZip
+      }
+      landlordInfo {
+        ownedProperties
+      }
     }
   }
 `;
+
+const GET_MANAGER_PROPERTIES = gql`
+  query GetManagerPropertiesForRentHistory {
+    getMyProperties {
+      id
+      name
+      ownerID
+      address {
+        street
+        city
+        state
+        zip
+      }
+    }
+  }
+`;
+
+const formatPropertyAddress = (addr?: {
+  street?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip?: string | null;
+}): string => {
+  if (!addr) return '';
+  const street = String(addr.street || '').trim();
+  const city = String(addr.city || '').trim();
+  const stateZip = [String(addr.state || '').trim(), String(addr.zip || '').trim()]
+    .filter(Boolean)
+    .join(' ');
+  return [street, city, stateZip].filter(Boolean).join(', ');
+};
+
+const getAssociatedAddresses = (recipient: any, properties: any[]): string[] => {
+  if (!recipient) return [];
+  const results: string[] = [];
+  const pushUnique = (addr: string) => {
+    const cleaned = addr.trim();
+    if (cleaned && !results.includes(cleaned)) results.push(cleaned);
+  };
+
+  const recipientId = String(recipient.id || '');
+  const ownedIds = new Set(
+    (recipient.landlordInfo?.ownedProperties || []).map((pid: any) => String(pid)),
+  );
+  const tenantPropId = recipient.tenantInfo?.propertyId
+    ? String(recipient.tenantInfo.propertyId)
+    : null;
+
+  // 1. Match tenant's assigned property by ID
+  if (tenantPropId) {
+    const matched = properties.find((p) => String(p.id) === tenantPropId);
+    if (matched) pushUnique(formatPropertyAddress(matched.address));
+  }
+
+  // 2. Match landlord's owned properties by ownerID or landlordInfo.ownedProperties
+  for (const prop of properties) {
+    if (
+      (prop.ownerID && String(prop.ownerID) === recipientId) ||
+      (prop.id && ownedIds.has(String(prop.id)))
+    ) {
+      pushUnique(formatPropertyAddress(prop.address));
+    }
+  }
+
+  // 3. Fallback to tenantInfo address fields directly on the user profile
+  const rentalStreet = String(recipient.tenantInfo?.rentalAddress || '').trim();
+  if (rentalStreet) {
+    if (rentalStreet.includes(',')) {
+      pushUnique(rentalStreet);
+    } else {
+      pushUnique(
+        formatPropertyAddress({
+          street: rentalStreet,
+          city: recipient.tenantInfo?.rentalCity,
+          state: recipient.tenantInfo?.rentalState,
+          zip: recipient.tenantInfo?.rentalZip,
+        }),
+      );
+    }
+  }
+
+  return results;
+};
 
 export const GENERATE_RENT_HISTORY_PDF = gql`
   mutation GenerateRentHistoryPDF($input: RentHistoryPDFInput!) {
@@ -94,8 +188,13 @@ type Props = {
 };
 
 export function CreateRentHistoryDialog({ open, onOpenChange, onCreated }: Props) {
-  const { data } = useQuery<any>(GET_RECIPIENTS, { skip: !open });
+  const { data } = useQuery<any>(GET_RECIPIENTS, { skip: !open, fetchPolicy: 'cache-and-network' });
+  const { data: propertiesData } = useQuery<any>(GET_MANAGER_PROPERTIES, {
+    skip: !open,
+    fetchPolicy: 'cache-and-network',
+  });
   const recipients: any[] = data?.getMyTenants || [];
+  const properties: any[] = propertiesData?.getMyProperties || [];
 
   const [generate, { loading }] = useMutation<any>(GENERATE_RENT_HISTORY_PDF);
 
@@ -122,6 +221,10 @@ export function CreateRentHistoryDialog({ open, onOpenChange, onCreated }: Props
     (watchedEntries || []).reduce((sum, e) => sum + parseAmount(e?.amount), 0),
   );
   const selectedRecipient = recipients.find((r) => r.id === watchedRecipientID);
+  const associatedAddresses = useMemo(
+    () => getAssociatedAddresses(selectedRecipient, properties),
+    [selectedRecipient, properties],
+  );
   const selectedRoles = Array.isArray(selectedRecipient?.role)
     ? selectedRecipient.role
     : [selectedRecipient?.role];
@@ -129,6 +232,16 @@ export function CreateRentHistoryDialog({ open, onOpenChange, onCreated }: Props
   const managementFee = isTenant ? 0 : roundCents(parseAmount(watchedManagementFee));
   const miscFees = roundCents(parseAmount(watchedMiscFees));
   const totalPayout = roundCents(total - managementFee - miscFees);
+
+  const primaryAssociatedAddress = associatedAddresses[0] || '';
+
+  // Prefill property address whenever the selected tenant/landlord changes (or their properties load)
+  useEffect(() => {
+    if (!watchedRecipientID) return;
+    form.setValue('propertyAddress', primaryAssociatedAddress, {
+      shouldValidate: Boolean(primaryAssociatedAddress),
+    });
+  }, [watchedRecipientID, primaryAssociatedAddress, form]);
 
   const onSubmit = async (values: FormOutput) => {
     const recipient = recipients.find((r) => r.id === values.recipientID);
@@ -221,6 +334,29 @@ export function CreateRentHistoryDialog({ open, onOpenChange, onCreated }: Props
                   <FormControl>
                     <Input placeholder='123 Main St, City, ST 00000' {...field} />
                   </FormControl>
+                  {associatedAddresses.length > 1 && (
+                    <div className='flex flex-wrap gap-1.5 pt-1'>
+                      {associatedAddresses.map((addr) => {
+                        const isSelected = field.value === addr;
+                        return (
+                          <button
+                            key={addr}
+                            type='button'
+                            onClick={() =>
+                              form.setValue('propertyAddress', addr, { shouldValidate: true })
+                            }
+                            className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                              isSelected
+                                ? 'border-primary bg-primary/10 text-primary font-medium'
+                                : 'border-border bg-muted/40 text-muted-foreground hover:bg-accent hover:text-foreground'
+                            }`}
+                          >
+                            {addr}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                   <FormMessage />
                 </FormItem>
               )}

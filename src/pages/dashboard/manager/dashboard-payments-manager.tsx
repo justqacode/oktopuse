@@ -16,6 +16,7 @@ const GET_ALL_MANAGER_PAYMENTS = gql`
       status
       propertyID
       date
+      createdAt
       amountReceived
       note
       paymentRef
@@ -23,6 +24,15 @@ const GET_ALL_MANAGER_PAYMENTS = gql`
     }
   }
 `;
+
+const toTimestamp = (val: unknown): number => {
+  if (val == null || val === '') return 0;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  const str = String(val).trim();
+  if (/^\d+$/.test(str)) return Number(str);
+  const ms = new Date(str).getTime();
+  return Number.isNaN(ms) ? 0 : ms;
+};
 
 export default function PaymentHistoryManager() {
   const { user } = useAuthStore();
@@ -32,16 +42,34 @@ export default function PaymentHistoryManager() {
     variables: { managerID: user?.id },
   });
 
-  const rentHistoryData = data?.getRentHistoryForManager || [];
-  const rentHistoryFormatted = rentHistoryData.map((item: any) => ({
-    id: '...' + item._id.slice(-6),
-    paymentRef: item.paymentRef,
-    date: formatDate(item.date),
-    amountReceived: formatCurrency(item.amountReceived) || 0,
-    note: item.note?.split(0, 22) || 'N/A',
-    docLink: item.docLink || 'N/A',
-    status: item.status || 'pending',
-  }));
+  const rentHistoryData = Array.isArray(data?.getRentHistoryForManager)
+    ? [...data.getRentHistoryForManager].sort(
+      (a: any, b: any) =>
+        toTimestamp(b?.date) - toTimestamp(a?.date) ||
+        toTimestamp(b?.createdAt) - toTimestamp(a?.createdAt),
+    )
+    : [];
+  const rentHistoryFormatted = rentHistoryData.map((item: any) => {
+    const rawDocs = Array.isArray(item.docLink)
+      ? item.docLink
+      : item.docLink
+        ? [item.docLink]
+        : [];
+    const docs = rawDocs
+      .map((d: any) => String(d || '').trim())
+      .filter((d: string) => Boolean(d) && d.toLowerCase() !== 'n/a');
+
+    return {
+      id: item._id ? '...' + String(item._id).slice(-6) : 'N/A',
+      paymentRef: item.paymentRef || 'N/A',
+      date: formatDate(item.date)?.toString() || 'N/A',
+      amountReceived:
+        item.amountReceived != null ? formatCurrency(item.amountReceived) : '$0.00',
+      note: typeof item.note === 'string' && item.note.trim() ? item.note.trim() : 'N/A',
+      docLink: docs,
+      status: item.status || 'Pending',
+    };
+  });
 
   return (
     <div className='flex flex-1 flex-col'>
@@ -52,13 +80,13 @@ export default function PaymentHistoryManager() {
               <p>Payment History</p>
               <div className='flex gap-2'>
                 <Button variant='outline' size='sm' onClick={() => setHistoryOpen(true)}>
-                  Create rent history
+                  Create Rent History
                 </Button>
                 <Button
                   variant='default'
                   size='sm'
                   className='hidden sm:flex'
-                  // onClick={() => console.log('pay landlord')}
+                // onClick={() => console.log('pay landlord')}
                 >
                   Pay landlord
                 </Button>
@@ -73,6 +101,7 @@ export default function PaymentHistoryManager() {
               enableFiltering
               pageSize={10}
               loading={loading}
+              className='[&_td]:whitespace-normal [&_td]:align-top [&_td]:py-3'
             />
             <CreateRentHistoryDialog
               open={historyOpen}

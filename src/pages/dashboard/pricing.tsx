@@ -94,7 +94,7 @@ export default function DashboardPricing() {
                 </div>
                 <h3 className='text-xl font-bold text-foreground'>Basic</h3>
                 <div className='mt-3 flex items-baseline justify-center'>
-                  <span className='text-4xl font-extrabold text-foreground'>$19.99</span>
+                  <span className='text-4xl font-extrabold text-foreground'>$14.99</span>
                   <span className='text-muted-foreground text-sm ml-2'>/mo</span>
                 </div>
               </div>
@@ -144,7 +144,7 @@ export default function DashboardPricing() {
                 </div>
                 <h3 className='text-xl font-bold text-foreground'>Pro</h3>
                 <div className='mt-3 flex items-baseline justify-center'>
-                  <span className='text-4xl font-extrabold text-foreground'>$49.99</span>
+                  <span className='text-4xl font-extrabold text-foreground'>$24.99</span>
                   <span className='text-muted-foreground text-sm ml-2'>/mo</span>
                 </div>
               </div>

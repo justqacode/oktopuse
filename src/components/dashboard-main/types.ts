@@ -84,13 +84,13 @@ export type LandlordRentHistory = {
 };
 
 export type PaymentHistoryManager = {
-  id: number;
+  id: string | number;
   paymentRef: string;
   date: string;
   amountReceived: string;
   note: string;
   status: string;
-  docLink: string;
+  docLink: string | string[];
 };
 
 export type UserAdmin = {
