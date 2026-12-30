@@ -24,6 +24,7 @@ import { useSEO } from './hooks/useSEO';
 import NotFound from './pages/NotFound';
 import UsersPage from './pages/dashboard/admin/users';
 import TextPeoplePage from './pages/dashboard/admin/text-people';
+import ChangeLogPage from './pages/dashboard/admin/changelog';
 import TenantPage from './pages/dashboard/manager/tenants';
 import LandlordPage from './pages/dashboard/manager/landlords';
 import MongotiseWallpaperPage from './pages/Mongotise';
@@ -36,6 +37,14 @@ const checkAuth = () => {
 function RequireAuth() {
   const isAuthenticated = checkAuth();
   return isAuthenticated ? <Outlet /> : <Navigate to='/login' replace />;
+}
+
+function RequireAdmin() {
+  const { user } = useAuthStore();
+  const isAdmin =
+    user?.role === 'admin' ||
+    (Array.isArray(user?.role) && user.role.includes('admin'));
+  return isAdmin ? <Outlet /> : <Navigate to='/dashboard' replace />;
 }
 
 function PublicLayout() {
@@ -223,6 +232,14 @@ function TextPeopleAdminPage() {
   return <TextPeoplePage />;
 }
 
+function ChangeLogAdminPage() {
+  useSEO({
+    title: 'Admin - Change Log',
+    description: 'Audit trail of all UI changes recorded across user accounts',
+  });
+  return <ChangeLogPage />;
+}
+
 function TenantManagerPage() {
   useSEO({
     title: 'Manager - Tenants',
@@ -282,9 +299,10 @@ export default function App() {
                 <Route path='pricing' element={<PricingPage />} />
                 <Route path='messages' element={<MessagesPage />} />
 
-                <Route path='admin'>
+                <Route path='admin' element={<RequireAdmin />}>
                   <Route path='users' element={<UsersAdminPage />} />
                   <Route path='text-people' element={<TextPeopleAdminPage />} />
+                  <Route path='changelog' element={<ChangeLogAdminPage />} />
                 </Route>
                 <Route path='manager'>
                   <Route path='tenants' element={<TenantManagerPage />} />

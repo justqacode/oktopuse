@@ -13,6 +13,7 @@ import {
   IconMoneybagPlus,
   IconMessageDots,
   IconCreditCard,
+  IconHistory,
 } from '@tabler/icons-react';
 
 import { NavMain } from '@/components/nav-main';
@@ -99,6 +100,12 @@ const data = {
       title: 'Text People',
       url: '/dashboard/admin/text-people',
       icon: IconMessageDots,
+      roles: ['admin'],
+    },
+    {
+      title: 'Change Log',
+      url: '/dashboard/admin/changelog',
+      icon: IconHistory,
       roles: ['admin'],
     },
     {

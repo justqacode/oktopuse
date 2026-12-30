@@ -7,13 +7,21 @@ const httpLink = new HttpLink({ uri: config.BASE_URL });
 
 const authLink = new SetContextLink((prevContext) => {
   const { token } = useAuthStore.getState();
-  if (!token) return prevContext;
+  const uiRoute =
+    typeof window !== 'undefined' ? window.location.pathname : '';
+
+  const headers: Record<string, string> = {
+    ...(prevContext.headers as Record<string, string>),
+    'x-client-source': 'oktopuse-web',
+    ...(uiRoute ? { 'x-ui-route': uiRoute } : {}),
+  };
+
+  if (token) {
+    headers.authorization = `Bearer ${token}`;
+  }
 
   return {
-    headers: {
-      ...prevContext.headers,
-      authorization: `Bearer ${token}`,
-    },
+    headers,
   };
 });
 

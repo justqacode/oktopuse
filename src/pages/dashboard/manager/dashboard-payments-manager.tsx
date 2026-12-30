@@ -88,7 +88,7 @@ export default function PaymentHistoryManager() {
                   className='hidden sm:flex'
                 // onClick={() => console.log('pay landlord')}
                 >
-                  Pay landlord
+                  Pay Landlord (External)
                 </Button>
               </div>
             </div>
